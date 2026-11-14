@@ -19,6 +19,7 @@ import re
 import time
 import unicodedata
 from dataclasses import replace
+from urllib.parse import unquote
 
 from ..auth import tv
 from ..config import settings
@@ -26,7 +27,7 @@ from ..db import db, now
 from ..llm import LLMError, claude_agent, parse_json_loose, registry
 from ..llm.base import LLMResponse, estimate_tokens, message_text
 from ..llm.registry import LOCAL
-from ..tools import SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
+from ..tools import EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
 from .prompts import STABLE, dynamic_block, today_text
 from .runner import ConvState, Runner, public_message, save_message
 
@@ -144,18 +145,30 @@ def uncertain_calls(history: list[dict]) -> set[str]:
 
 
 def action_log(history: list[dict], limit_chars: int = 12000) -> str:
-    lines = []
+    """Journal pour le contrôleur. Tâche longue : les lectures de contenu tiers (recherches, e-mails, pages) sont abrégées,
+    sauf les plus récentes ; sinon seule la fin restait et le contrôleur réclamait des « preuves » (bilan notify, mises à
+    la corbeille) coupées du début du journal (six refus pour un seul nettoyage Gmail)."""
+    lines: list[tuple[str, str]] = []  # (ligne complète, ligne abrégée ou "" si à garder entière)
     results = {m["tool_call_id"]: m for m in history if m["role"] == "tool"}
     for m in history:
         if m["role"] == "assistant":
             for tc in m.get("tool_calls") or []:
                 r = results.get(tc["id"], {})
-                args = json.dumps(tc.get("arguments", {}), ensure_ascii=False)[:200]
+                args = json.dumps(tc.get("arguments", {}), ensure_ascii=False)
                 status = "ÉCHEC" if r.get("is_error") else "ok"
-                lines.append(f"- {tc['name']}({args}) → {status} : {(r.get('content') or '')[:350]}")
+                content = r.get("content") if isinstance(r.get("content"), str) else ""
+                full = f"- {tc['name']}({args[:200]}) → {status} : {content[:350]}"
+                short = ""
+                if (t := TOOLS.get(tc["name"])) and t.untrusted:
+                    gist = " ".join(content.replace(EXTERNAL_START.format(name=tc["name"]), "").split())
+                    short = f"- {tc['name']}({args[:120]}) → {status} : {gist[:100]}"
+                lines.append((full, short))
         elif m["role"] == "user" and m.get("kind") == "control":
-            lines.append(f"- [contrôle] {message_text(m)[:200]}")
-    text = "\n".join(lines)
+            lines.append((f"- [contrôle] {message_text(m)[:200]}", ""))
+    text = "\n".join(full for full, _ in lines)
+    if len(text) > limit_chars:
+        recent = len(lines) - 8
+        text = "\n".join(short if short and i < recent else full for i, (full, short) in enumerate(lines))
     return text[-limit_chars:] if len(text) > limit_chars else (text or "(aucune action)")
 
 
@@ -168,6 +181,31 @@ NO_NOTIFY = ("Aucune notification n'a été envoyée alors que la tâche le dema
              "notify (ce qui a été constaté, sans rien inventer), puis réponds.")
 FICTIVE = ("La réponse contient des valeurs fictives entre crochets ([Lien…], [Nom…]) : remplace-les par ce qui a "
            "réellement été constaté avec les outils, ou retire ces éléments.")
+# Demande de changer une routine existante (« inutile de m'envoyer la veille chaque jour si… ») : un petit modèle
+# répondait « c'est noté » sans toucher à la tâche planifiée, et le contrôleur laissait passer
+ROUTINE_WORDS = re.compile(r"\b(?:veille|routine|t[âa]che planifi[ée]e|chaque (?:jour|matin|soir|semaine|lundi|mardi|mercredi|jeudi|"
+                           r"vendredi|samedi|dimanche)|tous les (?:jours|matins|soirs)|quotidien(?:ne)?s?|hebdomadaires?|r[ée]current(?:e)?s?)\b", re.I)
+CHANGE_WORDS = re.compile(r"\b(?:uniquement|seulement|inutile|plus (?:besoin|la peine)|d[ée]sormais|dor[ée]navant|[àa] partir de "
+                          r"(?:maintenant|demain|lundi)|modifie|change|d[ée]cale|arr[êe]te|annule|supprime|ajoute|retire|"
+                          r"ne (?:m'|me )?(?:envoie|pr[ée]viens|notifie)s? (?:plus|pas|que))\b", re.I)
+ROUTINE_CHANGE = ("La personne demande de modifier une routine existante (veille, rapport récurrent, tâche planifiée) et aucun "
+                  "outil n'a été utilisé : applique le changement avec schedule (action=list, puis action=update id=… avec "
+                  "l'instruction complétée) et confirme ce qui a été modifié ; « c'est noté » ne change rien.")
+# Lien vers l'espace de fichiers dans la réponse : gemma-4-12b annonçait « [Analyse…](/files/Analyse.md) » sans avoir
+# appelé file_write, le contrôleur acceptait et la personne cliquait sur un fichier introuvable
+FILE_LINK = re.compile(r"\]\(/files/([^)\s]+)\)")
+MISSING_FILE = ("La réponse donne un lien vers {names}, qui n'existe pas dans l'espace de fichiers : crée réellement le "
+                "fichier avec file_write (contenu complet), puis donne le lien exact du fichier écrit.")
+# Action annoncée sans aucun outil appelé : gemma-4-12b répondait « je vais lancer un nettoyage approfondi maintenant…
+# Je commence immédiatement » à Franck (tâche 339), le contrôleur acceptait et rien n'était fait
+PROMISE = re.compile(r"(?<!que )(?<!si )\bje (?:commence|lance|m['’]en occupe|m['’]y mets|vais (?:maintenant |imm[ée]diatement |"
+                     r"donc |tout de suite |d[èe]s maintenant )?(?:lancer|commencer|proc[ée]der|ex[ée]cuter|effectuer|nettoyer|"
+                     r"supprimer|archiver|trier|envoyer|cr[ée]er|rechercher|chercher|v[ée]rifier|m['’](?:en )?occuper|r[ée]server|"
+                     r"ajouter|programmer|planifier|t[ée]l[ée]charger|classer|ranger))\b", re.I)
+PROMISED = ("La réponse annonce une action (« je commence… », « je vais lancer… ») alors qu'aucun outil n'a été utilisé : "
+            "fais-la réellement maintenant avec tes outils, puis rends compte de ce qui a été fait, sans rien annoncer d'autre.")
+ALREADY_NOTIFIED = ("\nLe compte rendu a déjà été envoyé par notify : n'en renvoie pas pour répéter ou prouver ; si une action "
+                    "manquait vraiment, fais-la puis envoie un seul court complément.")
 
 
 def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
@@ -175,18 +213,97 @@ def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
     aux liens fictifs, jamais envoyé par notify. Chaque remarque n'est faite qu'une fois (sauf l'absence totale d'action)."""
     noted = [m.get("content") for m in history if m.get("kind") == "control"]
     scheduled = objective.startswith("[Tâche planifiée")
-    if scheduled and action_log(history) == "(aucune action)":
+    no_action = action_log(history) == "(aucune action)"
+    if scheduled and no_action:
         return NO_ACTION
+    if not scheduled and no_action and ROUTINE_WORDS.search(objective) and CHANGE_WORDS.search(objective) \
+            and not any(ROUTINE_CHANGE in str(n) for n in noted):
+        return ROUTINE_CHANGE
+    if not scheduled and no_action and PROMISE.search(answer or "") and not (answer or "").rstrip().endswith("?") \
+            and not any(PROMISED in str(n) for n in noted):
+        return PROMISED
     if PLACEHOLDER.search(answer or "") and not any(FICTIVE in str(n) for n in noted):
         return FICTIVE
-    notified = any(m["role"] == "tool" and m.get("name") == "notify" and not m.get("is_error") for m in history)
-    if scheduled and NOTIFY_WANTED.search(objective) and not notified and not any(NO_NOTIFY in str(n) for n in noted):
+    if scheduled and NOTIFY_WANTED.search(objective) and not has_notified(history) and not any(NO_NOTIFY in str(n) for n in noted):
         return NO_NOTIFY
     return ""
 
 
+def missing_files(answer: str, user_id: int) -> str:
+    root = (settings.user_dir(user_id) / "files").resolve()
+    missing = []
+    for link in FILE_LINK.findall(answer or ""):
+        path = unquote(re.split(r"[?#]", link)[0])
+        p = (root / path).resolve()
+        if p.is_relative_to(root) and not p.is_file():
+            missing.append(path)
+    return MISSING_FILE.format(names=", ".join(missing)) if missing else ""
+
+
+# Refus qui ne réclame que la reconnexion Google, déjà signalée : le petit contrôleur refusait deux fois la routine de
+# nettoyage Gmail de Gert pour un jeton expiré, malgré sa règle, et la tâche planifiée finissait bloquée sur ask_user
+RECONNECT_ONLY = re.compile(r"reconne|jeton|token|invalid_grant", re.I)
+
+
+def reconnect_only(history: list[dict], answer: str, missing: str) -> bool:
+    blocked = any(m["role"] == "tool" and m.get("is_error") and "invalid_grant" in str(m.get("content")) for m in history)
+    return blocked and "Connexions" in (answer or "") and bool(RECONNECT_ONLY.search(missing))
+
+
+# Refus qui ne laisse qu'une action à la personne (« l'utilisateur doit transmettre la capture ») : relancer l'agent n'y
+# peut rien ; le petit contrôleur refusait cinq fois un conseil sur les modèles locaux (tâche 330), poussant l'agent à
+# charger un modèle de 27B non demandé et à finir sur « je n'ai pas pu confirmer »
+USER_TODO = re.compile(r"\b(?:l['’]utilisateur|la personne)\s+(?:doit|devra|devrait)\s+(?!recevoir|[êe]tre\b)"
+                       r"|\bil faut que (?:l['’]utilisateur|la personne)\b", re.I)
+AGENT_TODO = re.compile(r"\bl['’]agent\s+(?:doit|devra|devrait)\b|\bil (?:faut|reste [àa])\s+(?!que (?:l['’]utilisateur|la personne)\b)", re.I)
+
+
+def user_only(missing: str) -> bool:
+    return bool(USER_TODO.search(missing)) and not AGENT_TODO.search(missing)
+
+
+# Refus qui ne réclame rien : lfm3-omni-2b refusait « quel modèle es-tu ? » parce que « la demande ne contient pas
+# d'action » (tâche 361), et une surveillance Digiposte pour « aucun nouveau mail pertinent n'a été trouvé », alors que
+# la routine disait de terminer dans ce cas (tâche 365) : trois relances, puis « je n'ai pas pu confirmer »
+NO_ACTION_ASKED = re.compile(r"\b(?:demande|question)\s+ne\s+(?:contient|comporte|demande|r[ée]clame)\s+(?:pas|aucune)\s+(?:d['’])?action"
+                             r"|\baucune action n['’](?:est|[ée]tait|a [ée]t[ée]) (?:demand[ée]e|requise|n[ée]cessaire)", re.I)
+NOTHING_NEW = re.compile(r"^\W*(?:pas de |aucun(?:e)?s? )(?:[\w'’-]+ ){0,3}?nouve(?:au|l|lle|aux|lles)\b", re.I)
+
+
+def nothing_asked(objective: str, missing: str) -> bool:
+    if AGENT_TODO.search(missing):
+        return False
+    return bool(NO_ACTION_ASKED.search(missing)) or (objective.startswith("[Tâche planifiée") and bool(NOTHING_NEW.search(missing)))
+
+
+def has_notified(history: list[dict]) -> bool:
+    return any(m["role"] == "tool" and m.get("name") == "notify" and not m.get("is_error") for m in history)
+
+
+def relaunched_since_notify(history: list[dict]) -> bool:
+    """Bilan envoyé par notify puis déjà une relance du contrôleur : le petit contrôleur refusait encore le résumé matinal
+    de Franck (tâche 341) pour des sections « manquantes » pourtant écrites et un rapport « en cours » déjà livré."""
+    notified = False
+    for m in history:
+        if m["role"] == "tool" and m.get("name") == "notify" and not m.get("is_error"):
+            notified = True
+        elif notified and m.get("kind") == "control" and str(m.get("content", "")).startswith("[Contrôle automatique]"):
+            return True
+    return False
+
+
+def rejection_note(missing: str, history: list[dict]) -> str:
+    """Relance après un refus du contrôleur. Routine dont le bilan est déjà parti : le contrôleur réclamait des preuves
+    déjà apportées et chaque relance renvoyait un nouveau message Telegram à la personne (quatre pour un seul nettoyage)."""
+    text = (f"[Contrôle automatique] L'objectif n'est pas encore atteint : {missing}\n"
+            "Continue sans t'arrêter : agis avec tes outils, change de stratégie si besoin.")
+    if has_notified(history):
+        text += ALREADY_NOTIFIED
+    return text
+
+
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "") -> tuple[bool | None, str]:
-    if gap := obvious_gap(objective, history, answer):
+    if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
     prompt = f"""Tu es le contrôleur qualité d'un agent autonome. Détermine si la DEMANDE de l'utilisateur est entièrement satisfaite.
@@ -201,7 +318,8 @@ RÉPONSE FINALE DE L'AGENT :
 {answer[:4000]}
 
 Règles :
-- Question, conseil ou conversation : satisfaite si la réponse y répond correctement et complètement.
+- Question, conseil ou conversation : satisfaite si la réponse y répond correctement et complètement, sans exiger
+  d'action, d'installation ou d'essai que la demande ne réclame pas.
 - Action demandée (envoyer, publier, réserver, créer, ajouter, acheter, planifier, rédiger un fichier…) : satisfaite
   uniquement si les résultats d'outils prouvent qu'elle a réellement été effectuée avec succès. Une intention
   (« je vais… »), une simple description ou un brouillon non demandé ne suffit pas.
@@ -212,9 +330,15 @@ Règles :
 - Blocage que seul l'utilisateur peut lever (compte à reconnecter, ex. invalid_grant ; connexion ou autorisation
   exigée sans identifiants enregistrés) : satisfaite si les résultats d'outils le prouvent, que l'agent a tenté l'autre
   accès disponible, n'annonce rien de faux et dit précisément à l'utilisateur quoi faire. Ne pas relancer.
+- Si le seul manque est une action de l'utilisateur (fournir un fichier ou une information qu'il est seul à avoir,
+  faire un essai de son côté) que l'agent lui a demandée : satisfaite.
 - Ne jamais exiger plus que la demande : ni achat, panier, parcours de commande, création de compte sur un site, saisie
   de données personnelles ou paiement que l'utilisateur n'a pas demandés expressément. Une recherche ou comparaison de
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
+- Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
+  que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
+- Modifier une routine, une veille ou une tâche planifiée (fréquence, conditions d'envoi, contenu) est une action :
+  satisfaite seulement par un appel schedule (update) réussi, jamais par « c'est noté ».
 Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)"}}"""
     deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
     for attempt in range(2):
@@ -228,7 +352,11 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                 done = {"true": True, "false": False}.get(done.strip().lower())
             if not isinstance(done, bool):
                 raise ValueError(f"verdict illisible : {raw[:200]}")
-            return done, str(v.get("missing", ""))[:600]
+            missing = str(v.get("missing", ""))[:600]
+            if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
+                             or nothing_asked(objective, missing)):
+                return True, ""
+            return done, missing
         except TimeoutError:
             log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
             break
@@ -319,6 +447,7 @@ class AgentLoop:
         from ..notify import notify
 
         self.st.status = "waiting_user"
+        self.runner.keep_awake()
         self.st.ask = {"question": question, "options": options or [], "tool_call_id": tool_call_id}
         self.st.ask_future = asyncio.get_running_loop().create_future()
         db.run("UPDATE runs SET status = 'waiting_user', updated_at = ? WHERE id = ?", (now(), self.run_id))
@@ -333,6 +462,7 @@ class AgentLoop:
 
     async def _ask_done(self) -> None:
         self.st.status = "running"
+        self.runner.keep_awake()
         self.st.ask = None
         self.st.ask_future = None
         db.run("UPDATE runs SET status = 'running', updated_at = ? WHERE id = ?", (now(), self.run_id))
@@ -560,6 +690,9 @@ class AgentLoop:
                 msg = resp.to_message()
                 if not msg["content"] and not msg.get("tool_calls"):
                     empty += 1
+                    # gemma-4-12b (LM Studio) rendait trois réponses vides de suite, 33 minutes perdues avant l'erreur :
+                    # dès la première, la suite passe au modèle d'escalade
+                    await self.escalate("réponse vide du modèle")
                     if empty >= 3:
                         raise LLMError("Le modèle renvoie des réponses vides : essaie un autre modèle (menu en haut).")
                     history.append({"role": "user", "kind": "control", "content": "[Contrôle] Ta réponse était vide. Continue la tâche ou donne ta réponse finale."})
@@ -597,9 +730,7 @@ class AgentLoop:
                     if rejections < settings.max_verify_retries and no_progress < 3:
                         if registry.resolve("strong"):  # dès le premier échec, sans attendre de piétiner
                             await self.escalate("objectif pas encore atteint, escalade vers le modèle le plus fort")
-                        note = {"role": "user", "kind": "control",
-                                "content": f"[Contrôle automatique] L'objectif n'est pas encore atteint : {missing}\n"
-                                           "Continue sans t'arrêter : agis avec tes outils, change de stratégie si besoin."}
+                        note = {"role": "user", "kind": "control", "content": rejection_note(missing, history)}
                         history.append(note)
                         await self.publish_message(self.persist(note))
                         continue

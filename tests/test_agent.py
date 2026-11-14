@@ -7,6 +7,7 @@ import json
 from conftest import call, last_user_text, new_conversation, wait_idle
 
 from ely.agent.runner import runner
+from ely.config import settings
 from ely.db import db, now
 from ely.llm.base import LLMError, LLMResponse
 
@@ -594,6 +595,27 @@ async def test_identical_read_only_call_is_refused_and_escalates(fake, user):
     assert any("répète la même action" in r for r in model_notices(q))
 
 
+async def test_empty_answer_escalates_to_strong_model(fake, user):
+    """Un petit modèle local rendait trois réponses vides de suite (33 minutes, puis erreur) : dès la première,
+    la tâche passe au modèle d'escalade, qui répond."""
+    with_strong_model(fake)
+
+    def agent(messages, tools):
+        return "" if used[-1] == "agent" else "Il fera 12 °C."
+
+    fake.script, used = routed(agent)
+    q = runner.subscribe(user["id"])
+    try:
+        cid = new_conversation(user)
+        await runner.submit(user, cid, "Et à Vendeuvre-du-Poitou ?")
+        await wait_idle(cid)
+    finally:
+        runner.unsubscribe(user["id"], q)
+    assert used[:2] == ["agent", "fort"], used
+    assert any("réponse vide" in r for r in model_notices(q))
+    assert db.val("SELECT status FROM runs WHERE conversation_id = ?", (cid,)) != "error"
+
+
 async def test_scheduled_task_without_any_action_is_not_accepted_when_controller_fails(fake, user):
     """Un petit modèle rédigeait le compte rendu d'une routine sans avoir appelé un seul outil, et le contrôleur muet
     l'acceptait : sans verdict, une tâche planifiée sans aucune action est relancée (et passe au modèle d'escalade)."""
@@ -726,6 +748,36 @@ async def test_scheduled_task_that_must_notify_is_relaunched_until_notify_is_cal
     assert used[:2] == ["agent"] * 2 and set(used[2:]) == {"fort"}, used
 
 
+async def test_controller_still_sees_early_actions_of_a_long_routine(fake, user):
+    """Nettoyage Gmail en 30 étapes : le contrôleur ne voyait que la fin du journal (pages Drive parcourues) et
+    réclamait six fois la « preuve » du bilan notify et des mises à la corbeille faites au début. Les lectures de
+    contenu tiers sont abrégées, sauf les dernières : les actions du début restent visibles."""
+    from ely.agent import loop
+    from ely.tools import EXTERNAL_START
+
+    prompts = []
+
+    def fn(model, system, messages, tools):
+        prompts.append(last_user_text(messages))
+        return '{"done": true, "missing": ""}'
+
+    fake.script = fn
+    objective = "[Tâche planifiée #2] Nettoyage Gmail, bilan via notify"
+    steps = [("email_manage", {"action": "trash", "ids": ["a", "b"]}, "2 e-mail(s) mis à la corbeille."),
+             ("notify", {"message": "Bilan : 19 examinés, 12 à la corbeille"}, "Telegram : 1/1 partie(s) confirmée(s) ; message_id : 820.")]
+    steps += [("browser", {"action": "open", "url": f"https://drive.google.com/{i}"},
+               EXTERNAL_START.format(name="browser") + "\nPage : Drive " + "x" * 2000) for i in range(40)]
+    history = [{"role": "user", "content": objective}]
+    for i, (name, args, content) in enumerate(steps):
+        history.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "name": name, "arguments": args}]})
+        history.append({"role": "tool", "tool_call_id": f"c{i}", "name": name, "content": content})
+    done, _ = await loop.verify(objective, history, "Bilan envoyé (message 820).", user["id"])
+    assert done is True
+    prompt = next(p for p in prompts if "contrôleur qualité" in p)
+    assert "message_id : 820" in prompt and "2 e-mail(s) mis à la corbeille" in prompt
+    assert prompt.count("x" * 200) == 8  # les dernières pages restent entières
+
+
 async def test_conditional_notification_is_not_demanded_twice(fake, user):
     """Routine « notifier seulement s'il y a du nouveau » sans nouveauté : la remarque n'est faite qu'une fois, puis le
     verdict du contrôleur s'applique ; la tâche se termine sans notification."""
@@ -741,6 +793,256 @@ async def test_conditional_notification_is_not_demanded_twice(fake, user):
     datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
     assert sum(1 for d in datas if d.get("kind") == "control") == 1
     assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+
+
+async def test_changing_a_routine_without_any_tool_is_relaunched_until_the_schedule_is_updated(fake, user):
+    """« Inutile de m'envoyer la veille chaque jour si le prix n'a pas bougé » : le petit modèle répondait « c'est noté »
+    sans toucher à la tâche planifiée, et le contrôleur acceptait. Le manque est constaté sans modèle, une seule fois."""
+    import time
+
+    sid = db.insert("schedules", user_id=user["id"], conversation_id=None, instruction="Veille quotidienne du prix du Lefant M310",
+                    cron="30 12 * * *", next_run=time.time() + 3600, enabled=1, created_at=now())
+
+    def agent(messages, tools):
+        controls = [str(m["content"]) for m in messages if m["role"] == "user" and "Contrôle automatique" in str(m["content"])]
+        if not controls:
+            return "J'ai bien noté : vous ne recevrez un rapport qu'en cas de baisse."
+        if not tool_results(messages):
+            assert "schedule" in controls[-1]
+            return call("schedule", action="update", id=sid, instruction="Veille quotidienne du prix du Lefant M310 ; "
+                        "notifier Franck uniquement si un prix inférieur à ceux déjà vus est trouvé")
+        return "Veille modifiée : rapport uniquement en cas de baisse de prix."
+
+    fake.script = script(agent)
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Concernant la veille pour le robot aspirateur Lefant, inutile de m'envoyer un rapport "
+                              "chaque jour si le prix n'a pas évolué. Envoie-moi un rapport uniquement si tu trouves un tarif inférieur.")
+    await wait_idle(cid)
+    datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    controls = [d["content"] for d in datas if d.get("kind") == "control"]
+    assert len(controls) == 1 and "schedule" in controls[0], controls
+    assert "uniquement si un prix inférieur" in db.val("SELECT instruction FROM schedules WHERE id = ?", (sid,))
+    assert datas[-1]["content"].startswith("Veille modifiée") and db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+
+    # une simple demande sans routine à modifier n'est pas relancée
+    cid2 = new_conversation(user)
+    fake.script = script(lambda messages, tools: "Les points clés : A, B, C.")
+    await runner.submit(user, cid2, "Résume-moi uniquement les points clés de ce texte : A, B et C sont importants.")
+    await wait_idle(cid2)
+    assert not any(json.loads(m["data"]).get("kind") == "control"
+                   for m in db.all("SELECT data FROM messages WHERE conversation_id = ?", (cid2,)))
+
+
+async def test_announced_action_without_any_tool_is_relaunched_once(fake, user):
+    """Tâche 339 : « je vais lancer un nettoyage approfondi maintenant… Je commence immédiatement » sans aucun outil,
+    et le contrôleur acceptait : rien n'était fait. Le manque est constaté sans modèle, une seule fois."""
+    def agent(messages, tools):
+        controls = [str(m["content"]) for m in messages if m["role"] == "user" and "Contrôle automatique" in str(m["content"])]
+        if not controls:
+            return "Je vais lancer un nettoyage approfondi maintenant.\n\nJe commence immédiatement le nettoyage complet."
+        if not tool_results(messages):
+            return call("remember", fact="Franck veut que ses catégories Gmail soient vidées chaque jour")
+        return "Nettoyage noté et préférence enregistrée."
+
+    fake.script = script(agent)
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Le ménage de mes mails n'a pas été fait, fais le nettoyage stp.")
+    await wait_idle(cid)
+    datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    controls = [d["content"] for d in datas if d.get("kind") == "control"]
+    assert len(controls) == 1 and "aucun outil" in controls[0], controls
+    assert any(d["role"] == "tool" and d.get("name") == "remember" for d in datas)
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+
+    # une offre qui attend l'accord de la personne n'est pas relancée
+    cid2 = new_conversation(user)
+    fake.script = script(lambda messages, tools: "Votre boîte contient 75 spams. Voulez-vous que je lance le nettoyage ?")
+    await runner.submit(user, cid2, "Combien de spams j'ai à peu près, d'après toi ?")
+    await wait_idle(cid2)
+    assert not any(json.loads(m["data"]).get("kind") == "control"
+                   for m in db.all("SELECT data FROM messages WHERE conversation_id = ?", (cid2,)))
+
+
+async def test_refusal_that_only_asks_for_the_google_reconnection_already_reported_is_accepted(fake, user):
+    """Routine Gmail de Gert, jeton Google expiré : l'agent avait tenté le navigateur et dit quoi faire, mais le petit
+    contrôleur refusait deux fois en réclamant la reconnexion elle-même, et la routine finissait bloquée sur ask_user."""
+    from ely.agent import loop
+    from ely.integrations.google import RECONNECT
+
+    verdict = {"missing": "Le token Google est expiré ; l'utilisateur doit se reconnecter dans Réglages → Connexions → Google."}
+
+    def fn(model, system, messages, tools):
+        return json.dumps({"done": False, **verdict}, ensure_ascii=False)
+
+    fake.script = fn
+    objective = "[Tâche planifiée #7] Nettoyage Gmail quotidien, rapport disponible"
+    history = [{"role": "user", "content": objective},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "email_search", "arguments": {"query": "in:inbox"}}]},
+               {"role": "tool", "tool_call_id": "c1", "name": "email_search", "is_error": True, "content": f"Erreur dans email_search : RuntimeError: {RECONNECT}"}]
+    answer = "Nettoyage non exécuté : jeton expiré. Reconnectez le compte dans Réglages → Connexions → Google."
+    assert await loop.verify(objective, history, answer, user["id"]) == (True, "")
+
+    # un autre manque reste un refus
+    verdict["missing"] = "Les e-mails des catégories Promotions n'ont pas été supprimés."
+    done, missing = await loop.verify(objective, history, answer, user["id"])
+    assert done is False and "Promotions" in missing
+
+
+async def test_routine_already_notified_is_relaunched_only_once_by_the_controller(fake, user):
+    """Tâche 341 : résumé matinal envoyé sur Telegram, une relance utile (veille Hugging Face), puis deux refus erronés
+    du petit contrôleur (sections « manquantes » pourtant présentes, rapport « en cours » déjà livré)."""
+    from ely.agent import loop
+
+    def fn(model, system, messages, tools):
+        return json.dumps({"done": False, "missing": "Le rapport ne contient pas la section Agenda du jour."}, ensure_ascii=False)
+
+    fake.script = fn
+    objective = "[Tâche planifiée #1] Résumé matinal de Franck, à envoyer via notify sur Telegram"
+    history = [{"role": "user", "content": objective},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "n1", "name": "notify", "arguments": {"message": "Résumé"}}]},
+               {"role": "tool", "tool_call_id": "n1", "name": "notify", "content": "Telegram : 1/1 partie(s) confirmée(s) par l'API"}]
+    answer = "Résumé envoyé sur Telegram."
+    done, missing = await loop.verify(objective, history, answer, user["id"])
+    assert done is False and "Agenda" in missing  # première relance après l'envoi : gardée
+
+    history.append({"role": "user", "kind": "control", "content": loop.rejection_note(missing, history)})
+    assert await loop.verify(objective, history, answer, user["id"]) == (True, "")
+
+    # une relance antérieure à l'envoi ne compte pas
+    early = [history[0], {"role": "user", "kind": "control", "content": loop.rejection_note("Envoi manquant", [])}, *history[1:3]]
+    done, _ = await loop.verify(objective, early, answer, user["id"])
+    assert done is False
+
+
+async def test_refusal_that_only_leaves_an_action_to_the_user_ends_the_task(fake, user):
+    """Tâche 330 : conseil sur les modèles locaux, le petit contrôleur réclamait cinq fois la capture et les extraits
+    Markdown que seule la personne peut transmettre ; la tâche finissait « non confirmée » après des relances inutiles."""
+    verdicts = [{"done": False, "missing": "La capture du PDF manque ; l'utilisateur doit la transmettre pour valider le script."}]
+
+    def agent(messages, tools):
+        return "Essayez Qwen3.8-27B. Transmettez-moi la capture du PDF pour que je vérifie le script généré."
+
+    fake.script = script(agent, verdicts=verdicts)
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Quel modèle local choisir pour écrire de l'ExtendScript ?")
+    await wait_idle(cid)
+    run = db.one("SELECT * FROM runs WHERE id = ?", (res["run_id"],))
+    datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    assert run["status"] == "done" and not any(d.get("kind") in ("control", "note") for d in datas)
+
+    # un manque qui reste à la charge de l'agent est toujours un refus
+    from ely.agent import loop
+    verdict = {}
+
+    def fn(model, system, messages, tools):
+        return json.dumps({"done": False, **verdict}, ensure_ascii=False)
+
+    fake.script = fn
+    for missing in ("Il faut générer le script, puis l'utilisateur doit l'exécuter dans InDesign.",
+                    "L'agent doit envoyer le compte rendu ; l'utilisateur doit le recevoir par Telegram.",
+                    "Il faut retrouver le document ou contacter l'utilisateur."):
+        verdict["missing"] = missing
+        assert await loop.verify("Prépare le script", [], "Voici", user["id"]) == (False, missing)
+
+
+async def test_refusal_that_asks_for_nothing_is_accepted(fake, user):
+    """Tâche 361 : « quel modèle es-tu ? » refusé parce que « la demande ne contient pas d'action » ; tâche 365 :
+    surveillance Digiposte refusée trois fois pour « aucun nouveau mail pertinent n'a été trouvé », cas où la routine
+    dit de terminer. Un manque réel, ou « nouveau » hors d'une routine, reste un refus."""
+    from ely.agent import loop
+    verdict = {}
+
+    def fn(model, system, messages, tools):
+        return json.dumps({"done": False, **verdict}, ensure_ascii=False)
+
+    fake.script = fn
+    verdict["missing"] = "la demande ne contient pas d'action, donc aucune action n'a été effectuée."
+    assert await loop.verify("quel modèle es-tu ?", [], "Je suis Ely.", user["id"]) == (True, "")
+
+    routine = "[Tâche planifiée #5] Surveiller les nouveaux mails Digiposte ; s'il n'y en a pas, terminer immédiatement."
+    history = [{"role": "user", "content": routine},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "email_search", "arguments": {"query": "from:digiposte"}}]},
+               {"role": "tool", "tool_call_id": "c1", "name": "email_search", "content": "2 e-mail(s), déjà traités"}]
+    answer = "Aucun nouveau mail Digiposte pertinent. Je termine sans accéder à Digiposte."
+    for missing in ("Aucun nouveau mail Digiposte pertinent n'a été trouvé. Les deux notifications ont déjà été traitées.",
+                    "Aucun nouveau mail Digiposte pertinent n'a été trouvé depuis le 30/09/2026; la routine ne peut être "
+                    "exécutée sans accès Digiposte ni téléchargement de nouveau PDF."):
+        verdict["missing"] = missing
+        assert await loop.verify(routine, history, answer, user["id"]) == (True, "")
+
+    for objective, missing in ((routine, "Aucun nouveau mail n'a été trouvé : il faut aussi chercher dans les spams."),
+                               (routine, "Le bulletin d'octobre n'a pas été importé dans Drive."),
+                               ("Trouve-moi les nouveaux mails", "Aucun nouveau mail n'a été trouvé.")):
+        verdict["missing"] = missing
+        assert await loop.verify(objective, history, answer, user["id"]) == (False, missing)
+
+
+async def test_link_to_a_file_never_written_is_relaunched_until_the_file_exists(fake, user):
+    """« Génère un fichier markdown » : gemma-4-12b répondait avec un lien /files/… sans avoir appelé file_write, le
+    contrôleur acceptait et la personne cliquait sur un fichier introuvable. Le lien est vérifié sans modèle."""
+    def agent(messages, tools):
+        controls = [str(m["content"]) for m in messages if m["role"] == "user" and "Contrôle automatique" in str(m["content"])]
+        if not controls:
+            return "J'ai généré le document : [Analyse statut](/files/Analyse%20statut.md)"
+        if not tool_results(messages):
+            assert "Analyse statut.md" in controls[-1] and "file_write" in controls[-1]
+            return call("file_write", path="Analyse statut.md", content="# Statuts\nMicro-entreprise, EURL, SASU")
+        return "Document créé : [Analyse statut](/files/Analyse%20statut.md)"
+
+    fake.script = script(agent)
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Compare les statuts juridiques et génère un fichier markdown à télécharger")
+    await wait_idle(cid)
+    datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    assert sum(1 for d in datas if d.get("kind") == "control") == 1
+    assert (settings.user_dir(user["id"]) / "files" / "Analyse statut.md").is_file()
+    assert datas[-1]["content"].startswith("Document créé") and db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+
+
+async def test_relaunch_after_a_sent_report_says_not_to_send_it_again(fake, user, monkeypatch):
+    """Nettoyage Gmail : le bilan était parti sur Telegram, puis chaque refus du contrôleur (preuves déjà apportées)
+    faisait renvoyer un nouveau message ; quatre notifications pour une routine. La relance le dit explicitement."""
+    from ely.tools import planning
+
+    sent = []
+
+    async def fake_notify(user_id, title, body, url=None, receipt=None, **kw):
+        receipt.update(push_accepted=1, push_total=1, telegram_status="accepted", telegram_ids=[7], telegram_total=1)
+        sent.append(body)
+        return 1
+
+    monkeypatch.setattr(planning, "send_notification", fake_notify)
+
+    def agent(messages, tools):
+        controls = [str(m["content"]) for m in messages if m["role"] == "user" and "Contrôle automatique" in str(m["content"])]
+        if not tool_results(messages):
+            return call("notify", title="Bilan", message="16 messages traités, 10 en corbeille.")
+        if controls:
+            assert "déjà été envoyé par notify" in controls[-1]
+            return "Les documents étaient déjà classés dans Drive : rien à ajouter, bilan déjà transmis."
+        return "Bilan envoyé sur Telegram."
+
+    fake.script = script(agent, verdicts=[{"done": False, "missing": "prouver le classement des factures dans Drive"}])
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "[Tâche planifiée #2] Nettoyer Gmail puis envoyer le bilan via notify", kind="scheduled")
+    await wait_idle(cid)
+    datas = [json.loads(m["data"]) for m in db.all("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+    controls = [d["content"] for d in datas if d.get("kind") == "control"]
+    assert len(controls) == 1 and "déjà été envoyé par notify" in controls[0], controls
+    assert sent == ["16 messages traités, 10 en corbeille."]
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+
+
+def test_address_requests_phrased_as_a_preference_are_recognised():
+    """« Je préfère le tutoiement » n'était pas retenu : Franck a dû le redire un mois plus tard."""
+    from ely.memory.learner import address_request
+
+    assert address_request("Notes dans ta mémoire que je préfère le tutoiement. Je l'utilise pour te parler.") == "tu"
+    assert address_request("Ely, je t'ai déjà dit que tu peux me tutoyer. Je préfère que tu me tutoie, stp.") == "tu"
+    assert address_request("Finalement je préfère le vouvoiement.") == "vous"
+    assert address_request("Arrête le tutoiement, s'il te plaît.") == "vous"
+    assert address_request("Ne me tutoie pas.") == "vous"
+    assert address_request("Comment dit-on le tutoiement en espagnol ?") is None
 
 
 async def test_strong_model_on_request(fake, user):

@@ -48,6 +48,8 @@ réels : web, navigateur avec ses sessions, e-mail, agenda, contacts, réseaux s
   connues, réserve, puis ajoute le rendez-vous à l'agenda (calendar_add) avec l'adresse.
 - E-mail : rédige des messages naturels, signés du prénom de la personne. Contacts : contacts_search avant d'écrire.
 - Dates : calcule-les soigneusement à partir de la date du jour (jour de la semaine compris) ; heures locales ISO.
+- Routine, veille ou rapport récurrent à modifier (fréquence, conditions d'envoi, contenu) : schedule action=list puis
+  action=update sur la tâche concernée ; une réponse « c'est noté » sans outil ne change rien.
 - Fichiers : tout ce que tu crées va dans l'espace de fichiers ; donne le lien sous la forme [nom](/files/chemin).
 - Pour des documents (Word, Excel, PDF, graphiques), utilise run_python.
 
@@ -61,7 +63,7 @@ Si elle te demande de la tutoyer (ou de revenir au vouvoiement), fais-le aussit�
 def integrations_status(user_id: int) -> str:
     g = get(user_id, "google")
     lines = [
-        f"- Google (Gmail, Agenda, Contacts) : {'connecté (' + g.get('email', '') + ')' if g else 'non connecté'}",
+        f"- Google (Gmail, Agenda, Contacts) : {'non connecté' if not g else 'à reconnecter par la personne (' + g.get('email', '') + ', jeton refusé : invalid_grant)' if g.get('reconnect_required') else 'connecté (' + g.get('email', '') + ')'}",
         f"- Boîte mail IMAP/SMTP : {'connectée (' + get(user_id, 'email').get('address', '') + ')' if connected(user_id, 'email') else 'non'}",
         f"- LinkedIn API : {'connecté' if connected(user_id, 'linkedin') else 'non (utilise le navigateur)'}",
         f"- Page Facebook API : {'connectée' if get(user_id, 'facebook').get('page_token') else 'non (utilise le navigateur)'}",

@@ -96,6 +96,13 @@ async def test_files_and_python(ctx):
     assert r.is_error
 
 
+async def test_missing_module_suggests_standard_library(ctx):
+    r = await execute(ctx, "run_python", {"code": "import requests, feedparser_absent_ely"})
+    assert r.is_error and "« feedparser_absent_ely » n'est pas installé" in r.content and "xml.etree" in r.content, r.content
+    r = await execute(ctx, "run_python", {"code": "raise ValueError('autre')"})
+    assert r.is_error and "n'est pas installé" not in r.content
+
+
 async def test_long_output_is_spilled(ctx):
     r = await execute(ctx, "run_python", {"code": "print('x' * 60000)"})
     assert "tronquée" in r.content and len(r.content) < 30000
@@ -271,6 +278,50 @@ async def test_browser_eval_with_a_path_writes_the_page_result(ctx, tmp_path):
                                        "text": ".travail/facture-page.pdf"})
     assert not r.is_error and "Enregistré" in r.content, r.content
     assert ctx.resolve_path(".travail/facture-page.pdf").read_bytes() == b"%PDF-1.4 facture"
+    from ely.browser import manager
+
+    await manager.shutdown()
+
+
+def test_browser_eval_accepts_await_outside_a_function():
+    from ely.tools.browser import _eval_expr
+
+    # Tâche 312 : « await is only valid in async functions » sur un fetch écrit en corps d'instructions
+    body = "const r=await fetch('/api/facture'); return r.status"
+    assert _eval_expr(body).startswith("async () => {")
+    assert _eval_expr("await Promise.resolve(3)").startswith("async () =>")
+    assert _eval_expr("return document.title") == "() => { return document.title }"
+    assert _eval_expr("document.title") == "document.title"
+    assert _eval_expr("(async()=>{await 1})()") == "(async()=>{await 1})()"
+
+
+@pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
+                    reason="Chromium absent")
+async def test_browser_eval_runs_top_level_await(ctx, tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text("<html><body><h1>Factures</h1></body></html>")
+    await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+    r = await execute(ctx, "browser", {"action": "eval", "js": "const v = await Promise.resolve(41); return v + 1"})
+    assert not r.is_error and "42" in r.content, r.content
+    r = await execute(ctx, "browser", {"action": "eval", "js": "await Promise.resolve('ok')"})
+    assert not r.is_error and "'ok'" in r.content, r.content
+    from ely.browser import manager
+
+    await manager.shutdown()
+
+
+@pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
+                    reason="Chromium absent")
+async def test_browser_eval_statements_return_last_value(ctx, tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text("<html><body><h1 onclick=\"this.dataset.vu='1'\">Factures</h1></body></html>")
+    await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+    # Tâche 317 : « el.click(); 'selected' » renvoyait None, l'agent ne savait pas si le clic avait eu lieu
+    r = await execute(ctx, "browser", {"action": "eval", "js": "document.querySelector('h1').click(); 'selected'"})
+    assert not r.is_error and "'selected'" in r.content, r.content
+    for _ in range(2):  # const redéclarée d'un appel à l'autre sans erreur
+        r = await execute(ctx, "browser", {"action": "eval", "js": "const h = document.querySelector('h1');\nh.dataset.vu"})
+        assert not r.is_error and "'1'" in r.content, r.content
     from ely.browser import manager
 
     await manager.shutdown()
