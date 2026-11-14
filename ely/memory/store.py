@@ -96,6 +96,46 @@ def delete_memory(user_id: int, mid: int) -> bool:
     return bool(n)
 
 
+def trash_memory(user_id: int, mid: int, reason: str, replace_with: str | None = None) -> None:
+    """Le souvenir sort de la mémoire, ou y est remplacé par `replace_with` ; l'ancien texte reste restaurable 30 jours."""
+    m = db.one("SELECT * FROM memories WHERE id = ? AND user_id = ?", (mid, user_id))
+    if not m:
+        return
+    db.insert("memories_trash", user_id=user_id, content=m["content"], category=m["category"], source=m["source"],
+              uses=m["uses"], reason=reason, created_at=m["created_at"], deleted_at=now())
+    if replace_with is None:
+        delete_memory(user_id, mid)
+        return
+    db.update("memories", "id = ?", (mid,), content=replace_with, embedding=None, embed_model="", updated_at=now())
+    db.run("DELETE FROM memories_fts WHERE rowid = ?", (mid,))
+    db.run("INSERT INTO memories_fts(rowid, content) VALUES(?, ?)", (mid, replace_with))
+
+
+def trash_profile(user_id: int, reason: str) -> None:
+    if old := get_profile(user_id):
+        db.insert("memories_trash", user_id=user_id, content=old, category="profil", reason=reason, created_at=now(), deleted_at=now())
+
+
+def list_trash(user_id: int) -> list[dict]:
+    return db.all("SELECT id, content, category, source, reason, deleted_at FROM memories_trash WHERE user_id = ? "
+                  "ORDER BY deleted_at DESC, id DESC", (user_id,))
+
+
+def restore_memory(user_id: int, tid: int) -> bool:
+    t = db.one("SELECT * FROM memories_trash WHERE id = ? AND user_id = ?", (tid, user_id))
+    if not t:
+        return False
+    if t["category"] == "profil":  # les deux versions s'échangent : celle qu'on quitte reste restaurable
+        trash_profile(user_id, "remplacé par une version restaurée")
+        set_profile(user_id, t["content"])
+    else:  # le vecteur est recalculé en tâche de fond
+        mid = db.insert("memories", user_id=user_id, content=t["content"], category=t["category"], source=t["source"],
+                        uses=t["uses"], created_at=t["created_at"], updated_at=now())
+        db.run("INSERT OR REPLACE INTO memories_fts(rowid, content) VALUES(?, ?)", (mid, t["content"]))
+    db.run("DELETE FROM memories_trash WHERE id = ?", (tid,))
+    return True
+
+
 def list_memories(user_id: int, limit: int = 500) -> list[dict]:
     return db.all("SELECT id, content, category, source, uses, created_at, updated_at FROM memories WHERE user_id = ? "
                   "ORDER BY updated_at DESC LIMIT ?", (user_id, limit))

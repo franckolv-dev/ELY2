@@ -110,6 +110,27 @@ async def prune_improvement_branches() -> None:
         log.info("%d copie(s) locale(s) d'amélioration fusionnée(s) supprimée(s)", len(gone))
 
 
+IDLE = 30 * 60  # aucune tâche depuis 30 minutes : Ely n'est pas sollicitée
+tidying: asyncio.Task | None = None
+
+
+async def memory_tidy() -> None:
+    """Une fois par jour, quand Ely n'est pas sollicitée : ménage de la mémoire de chacun, à côté du planificateur
+    pour ne retarder aucune routine."""
+    global tidying
+    from .agent.runner import runner
+
+    today = dt.date.today().isoformat()
+    if db.get_setting("memory_tidy_day", "") == today or runner.working():
+        return
+    if (db.val("SELECT MAX(updated_at) FROM runs") or 0) > time.time() - IDLE:
+        return
+    db.set_setting("memory_tidy_day", today)
+    from .memory.tidy import tidy_all
+
+    tidying = asyncio.get_running_loop().create_task(tidy_all())
+
+
 async def daily_backup() -> None:
     from .backup import daily
 
@@ -158,7 +179,8 @@ async def prune_old_images() -> int:
 async def scheduler_loop() -> None:
     tick = 0
     while True:
-        for job in (run_due_schedules, calendar_reminders, daily_self_improvement, daily_backup, prune_improvement_branches):
+        for job in (run_due_schedules, calendar_reminders, daily_self_improvement, daily_backup, prune_improvement_branches,
+                    memory_tidy):
             try:
                 await job()
             except Exception:

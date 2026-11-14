@@ -336,3 +336,35 @@ async def test_earlier_messages_of_a_long_conversation_load_on_request(ely_url, 
         await until(page, "document.body.innerText.includes('Note numéro 1\\n') || document.body.innerText.endsWith('Note numéro 1')")
         assert await page.locator("text=Afficher les messages précédents").count() == 0
         await browser.close()
+
+
+async def test_a_memory_removed_by_the_clean_up_comes_back_from_the_bin(ely_url, user):
+    """Réglages → Mémoire : ce que le ménage a retiré s'affiche dans la corbeille avec sa raison, et revient d'un clic."""
+    from playwright.async_api import async_playwright
+
+    from ely.db import db, now
+    from ely.memory import store
+
+    mid = db.insert("memories", user_id=user["id"], content="Franck commande des frites le mardi soir.", created_at=now(),
+                    updated_at=now())
+    store.trash_memory(user["id"], mid, "fusionné avec « La Frite Belge, le mardi soir »")
+    store.set_profile(user["id"], "### Identité\n- Franck")
+    store.trash_profile(user["id"], "réécrit lors du ménage")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR")
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.click(".settings-btn")
+        await page.click(".sheet nav button:has-text('Mémoire')")
+        trash = page.locator(".block", has_text="Corbeille de la mémoire")
+        item = trash.locator(".list-item", has_text="Franck commande des frites le mardi soir.")
+        await item.wait_for()
+        assert "fusionné avec « La Frite Belge, le mardi soir »" in await item.inner_text()
+        await trash.locator(".list-item", has_text="Ancienne version du profil").locator("b").click()
+        await trash.locator(".skill-body", has_text="Franck").wait_for()
+        await item.locator("button:has-text('Restaurer')").click()
+        await page.locator(".block", has_text="Souvenirs").locator(".list-item", has_text="Franck commande des frites").wait_for()
+        await browser.close()
+    assert "Franck commande des frites le mardi soir." in {m["content"] for m in store.list_memories(user["id"])}

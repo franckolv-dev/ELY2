@@ -26,7 +26,7 @@ def _base(request: Request) -> str:
 @router.get("/api/memory")
 def memory(user=Depends(auth.current_user)):
     return {"profile": store.get_profile(user["id"]), "memories": store.list_memories(user["id"]),
-            "skills": store.list_skills(user["id"])}
+            "skills": store.list_skills(user["id"]), "trash": store.list_trash(user["id"])}
 
 
 class Text(BaseModel):
@@ -49,6 +49,11 @@ async def add_memory(body: Text, user=Depends(auth.current_user)):
 @router.delete("/api/memory/{mid}")
 def del_memory(mid: int, user=Depends(auth.current_user)):
     return {"ok": store.delete_memory(user["id"], mid)}
+
+
+@router.post("/api/memory/trash/{tid}/restore")
+def restore_memory(tid: int, user=Depends(auth.current_user)):
+    return {"ok": store.restore_memory(user["id"], tid)}
 
 
 class SkillIn(BaseModel):

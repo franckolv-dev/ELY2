@@ -93,6 +93,17 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at REAL NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS memories_trash (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    category TEXT DEFAULT 'fait',
+    source TEXT DEFAULT 'auto',
+    uses INTEGER DEFAULT 0,
+    reason TEXT DEFAULT '',
+    created_at REAL NOT NULL,
+    deleted_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS skills (
     id INTEGER PRIMARY KEY,
     user_id INTEGER,
