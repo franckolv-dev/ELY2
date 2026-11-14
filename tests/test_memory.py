@@ -133,3 +133,153 @@ async def test_memory_tidy_waits_until_ely_is_idle(fake, user, monkeypatch):
     await scheduler.tidying
     await scheduler.memory_tidy()
     assert passes == [1]  # un passage par jour
+
+
+def skill(user_id: int | None, name: str, content: str, uses: int = 0) -> int:
+    sid, _ = store.save_skill(user_id, name, f"Quand il faut : {name.lower()}.", content)
+    db.update("skills", "id = ?", (sid,), uses=uses)
+    return sid
+
+
+def skill_names(user_id: int) -> set[str]:
+    return {s["name"] for s in store.list_skills(user_id)}
+
+
+def forget_shared_skills(since: float) -> None:
+    """Les compétences partagées servent à toute la base de test : celles d'un test ne débordent pas sur les suivants."""
+    db.run("DELETE FROM skills_fts WHERE rowid IN (SELECT id FROM skills WHERE user_id IS NULL AND created_at >= ?)", (since,))
+    db.run("DELETE FROM skills WHERE user_id IS NULL AND created_at >= ?", (since,))
+    db.run("DELETE FROM skills_trash WHERE user_id IS NULL AND deleted_at >= ?", (since,))
+
+
+async def test_skill_tidy_merges_duplicates_into_one_with_a_way_back(fake, user, client):
+    """Cinq compétences pour le seul résumé matinal de Franck, dont deux partagées : le passage de l'administrateur en
+    écrit une seule, partagée ; une compétence de départ garde son nom ; chaque ancienne version revient d'un clic."""
+    from ely.memory.seed import seed_skills
+
+    start, uid = now(), user["id"]
+    gert = auth.create_user("gert-competences@test.fr", "Gert", "motdepasse")
+    seed_skills()
+    doctolib = db.val("SELECT id FROM skills WHERE name = 'Prendre un rendez-vous médical sur Doctolib' AND user_id IS NULL")
+    original = db.one("SELECT description, content FROM skills WHERE id = ?", (doctolib,))
+    mine = skill(uid, "Gestion de rendez-vous Doctolib", "1. Ouvrir Doctolib.\n2. Mes rendez-vous : vérifier date et lieu.", 5)
+    morning = [skill(uid, "Routine de synthèse matinale autonome", "Collecter e-mails, agenda et veille IA.", 109),
+               skill(None, f"Résumé matinal partagé {uid}", "Outlook : faire défiler `.customScrollBar.jEpCF` par 250 px.", 112),
+               skill(uid, "Protocole de Résumé Matinal Structuré", "Gmail : `after:` et `before:` en timestamps Unix.", 41)]
+    alone = skill(uid, "Commander à La Frite Belge", "fb-foodtruck.aemporter.fr, s'arrêter à la page de paiement.")
+    theirs = skill(gert["id"], "Résumé matinal de Gert", "Lire la météo de Gand avant tout.")
+    merged = ("## Collecte\n- Gmail : `after:` et `before:` en timestamps Unix.\n- Outlook : faire défiler "
+              "`.customScrollBar.jEpCF` par 250 px.\n## Transmission\n- notify, puis preuve d'envoi.")
+    booking = original["content"] + "\n9. Mes rendez-vous : vérifier date et lieu."
+
+    def tidier(model, system, messages, tools):
+        prompt = last_user_text(messages)
+        assert "fb-foodtruck" in prompt and "Gand" not in prompt  # les compétences de Gert restent à Gert
+        return json.dumps({"merge": [
+            {"ids": [*morning, theirs], "name": "Résumé matinal", "description": "Préparer et envoyer le résumé du matin.",
+             "content": merged},
+            {"ids": [mine, doctolib], "name": "Doctolib", "description": "Prendre ou vérifier un rendez-vous sur Doctolib.",
+             "content": booking}]})
+
+    fake.script = tidier
+    assert await tidy.tidy_skills(user) == {"merged": 2, "removed": 3}
+    names = skill_names(uid)
+    assert {"Résumé matinal", "Prendre un rendez-vous médical sur Doctolib", "Commander à La Frite Belge"} <= names
+    assert not names & {"Routine de synthèse matinale autonome", f"Résumé matinal partagé {uid}",
+                        "Protocole de Résumé Matinal Structuré", "Gestion de rendez-vous Doctolib"}
+    one = db.one("SELECT * FROM skills WHERE id = ?", (morning[0],))
+    assert (one["user_id"], one["content"], one["uses"]) == (None, merged, 262)  # une partagée y était : toute la famille la garde
+    assert {"Résumé matinal", "Résumé matinal de Gert"} <= skill_names(gert["id"])
+    assert db.val("SELECT content FROM skills WHERE id = ?", (doctolib,)) == booking
+    assert seed_skills() == 0  # la compétence de départ n'est pas recréée à côté de sa version fusionnée
+    assert morning[0] in [s["id"] for s in store.relevant_skills(uid, "Prépare le résumé matinal")]
+    assert db.val("SELECT content FROM skills WHERE id = ?", (alone,)) == "fb-foodtruck.aemporter.fr, s'arrêter à la page de paiement."
+    calls = len(fake.calls)
+    assert await tidy.tidy_skills(user) is None and len(fake.calls) == calls  # rien n'a bougé depuis : pas de nouveau passage
+
+    h = await login(client, user["email"])
+    trash = {s["name"]: s for s in (await client.get("/api/memory", headers=h)).json()["skills_trash"]}
+    assert trash["Protocole de Résumé Matinal Structuré"]["reason"] == "fusionnée dans « Résumé matinal »"
+    assert trash["Routine de synthèse matinale autonome"]["reason"] == "version d'avant la fusion dans « Résumé matinal »"
+    assert {f"Résumé matinal partagé {uid}", "Gestion de rendez-vous Doctolib", "Prendre un rendez-vous médical sur Doctolib"} <= set(trash)
+    other = await login(client, "gert-competences@test.fr")
+    assert not set(trash) & {s["name"] for s in (await client.get("/api/memory", headers=other)).json()["skills_trash"]}
+    for name in ("Protocole de Résumé Matinal Structuré", f"Résumé matinal partagé {uid}"):
+        assert not (await client.post(f"/api/skills/trash/{trash[name]['id']}/restore", headers=other)).json()["ok"]
+    restore = trash["Protocole de Résumé Matinal Structuré"]["id"]
+    assert (await client.post(f"/api/skills/trash/{restore}/restore", headers=h)).json()["ok"]
+    assert "Protocole de Résumé Matinal Structuré" in skill_names(uid)
+    restore = trash["Prendre un rendez-vous médical sur Doctolib"]["id"]
+    assert (await client.post(f"/api/skills/trash/{restore}/restore", headers=h)).json()["ok"]
+    back = db.all("SELECT id, description, content FROM skills WHERE name = 'Prendre un rendez-vous médical sur Doctolib'")
+    assert back == [{"id": doctolib, **original}]  # les deux versions s'échangent, sans doublon
+    assert booking in {s["content"] for s in store.list_skill_trash(user)}
+    forget_shared_skills(start)
+
+
+async def test_skill_tidy_of_a_family_member_stays_in_their_own_skills(fake, user):
+    start = now()
+    member = auth.create_user(f"membre{user['id']}-competences@test.fr", "Gert", "motdepasse")
+    shared = skill(None, f"Veille prix partagée {user['id']}", "Amazon : `li[data-asin]` donne le prix de chaque variante.")
+    a = skill(member["id"], "Nettoyage Gmail", "Sélectionner toute la catégorie Promotions, puis supprimer.")
+    b = skill(member["id"], "Routine de nettoyage Gmail (Audit & Purge)", "Garder les e-mails des contacts, purger le reste.")
+
+    def tidier(model, system, messages, tools):
+        assert "li[data-asin]" not in last_user_text(messages)  # les partagées se décident au passage de l'administrateur
+        return json.dumps({"merge": [{"ids": [a, b, shared], "name": "Nettoyage Gmail", "description": "Vider Gmail.",
+                                      "content": "Sélectionner toute la catégorie Promotions, puis supprimer ; garder les contacts."}]})
+
+    fake.script = tidier
+    assert await tidy.tidy_skills(member) == {"merged": 1, "removed": 1}
+    assert db.val("SELECT user_id FROM skills WHERE id = ?", (a,)) == member["id"]
+    assert db.val("SELECT name FROM skills WHERE id = ?", (shared,)) == f"Veille prix partagée {user['id']}"
+    assert {s["name"] for s in store.list_skill_trash(member)} == {"Nettoyage Gmail", "Routine de nettoyage Gmail (Audit & Purge)"}
+    forget_shared_skills(start)
+
+
+async def test_skill_tidy_never_folds_everything_at_once(fake, user):
+    member = auth.create_user(f"tout{user['id']}-competences@test.fr", "Gert", "motdepasse")
+    ids = [skill(member["id"], f"Procédure {i}", f"Étape unique de la procédure numéro {i}.") for i in range(12)]
+    fake.script = lambda **k: json.dumps({"merge": [{"ids": ids, "name": "Tout", "description": "Tout faire.",
+                                                     "content": "Faire tout ce qu'il faut, dans l'ordre, sans rien oublier."}]})
+    assert await tidy.tidy_skills(member) is None
+    assert db.val("SELECT COUNT(*) FROM skills WHERE user_id = ?", (member["id"],)) == 12
+    assert not store.list_skill_trash(member)
+
+
+async def test_daily_tidy_reaches_skills_even_when_memories_fail(fake, user, monkeypatch):
+    member = auth.create_user(f"jour{user['id']}-competences@test.fr", "Gert", "motdepasse")
+    a = skill(member["id"], "Classer une facture Gmail", "Ajouter à Drive depuis le message, puis archiver.")
+    b = skill(member["id"], "Facture Gmail vers Drive", "Vérifier dans Drive avant d'importer : pas de doublon.")
+    db.insert("skills_trash", user_id=member["id"], name="Vieille procédure", content="Plus utile.", created_at=0,
+              deleted_at=now() - 31 * 86400)
+
+    async def broken(u):
+        raise RuntimeError("modèle indisponible")
+
+    def tidier(model, system, messages, tools):
+        mine = f"=== [{a}] " in last_user_text(messages)
+        return json.dumps({"merge": [{"ids": [a, b], "name": "Facture Gmail vers Drive", "description": "Classer une facture.",
+                                      "content": "Vérifier dans Drive avant d'importer, ajouter depuis le message, archiver."}]
+                           if mine else []})
+
+    monkeypatch.setattr(tidy, "tidy", broken)
+    fake.script = tidier
+    await tidy.tidy_all()
+    assert {s["name"] for s in store.list_skills(member["id"]) if s["user_id"]} == {"Facture Gmail vers Drive"}
+    assert "Vieille procédure" not in {s["name"] for s in store.list_skill_trash(member)}  # 30 jours, puis plus rien
+
+
+async def test_skill_tidy_keeps_a_personal_login_out_of_shared_skills(fake, user):
+    """La compétence Doctolib de Franck donnait son adresse de connexion : fusionnée avec la compétence partagée, elle
+    l'aurait montrée à toute la famille. Une telle fusion est écartée."""
+    start, uid = now(), user["id"]
+    shared = skill(None, f"Doctolib partagé {uid}", "Ouvrir https://www.doctolib.fr, puis « Mes rendez-vous ».")
+    mine = skill(uid, f"Doctolib de Franck {uid}", "Se connecter avec franck@exemple.fr, puis « Mes rendez-vous ».")
+    leak = "Ouvrir https://www.doctolib.fr, se connecter avec franck@exemple.fr, puis « Mes rendez-vous »."
+    fake.script = lambda **k: json.dumps({"merge": [{"ids": [shared, mine], "name": "Doctolib", "description": "Rendez-vous.",
+                                                     "content": leak}]})
+    assert await tidy.tidy_skills(user) == {"merged": 0, "removed": 0}
+    assert leak not in {s["content"] for s in store.list_skills(uid)}
+    assert {f"Doctolib partagé {uid}", f"Doctolib de Franck {uid}"} <= skill_names(uid)
+    forget_shared_skills(start)

@@ -26,7 +26,8 @@ def _base(request: Request) -> str:
 @router.get("/api/memory")
 def memory(user=Depends(auth.current_user)):
     return {"profile": store.get_profile(user["id"]), "memories": store.list_memories(user["id"]),
-            "skills": store.list_skills(user["id"]), "trash": store.list_trash(user["id"])}
+            "skills": store.list_skills(user["id"]), "trash": store.list_trash(user["id"]),
+            "skills_trash": store.list_skill_trash(user)}
 
 
 class Text(BaseModel):
@@ -71,6 +72,11 @@ def put_skill(sid: int, body: SkillIn, user=Depends(auth.current_user)):
     db.run("DELETE FROM skills_fts WHERE rowid = ?", (sid,))
     db.run("INSERT INTO skills_fts(rowid, name, description, content) VALUES(?,?,?,?)", (sid, body.name, body.description, body.content))
     return {"ok": True}
+
+
+@router.post("/api/skills/trash/{tid}/restore")
+def restore_skill(tid: int, user=Depends(auth.current_user)):
+    return {"ok": store.restore_skill(user, tid)}
 
 
 @router.delete("/api/skills/{sid}")

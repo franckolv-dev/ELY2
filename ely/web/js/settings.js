@@ -143,15 +143,20 @@ function Memory() {
         ${open[s.id] ? html`<div class="md skill-body" dangerouslySetInnerHTML=${{ __html: md(s.content) }}></div>` : null}</div>
         <${TrashBtn} onClick=${async () => { if (confirm(t("mem.deleteSkill"))) { await del(`/api/skills/${s.id}`); reload(); } }} /></div>`)}</div>
     </div>
-    ${data.trash.length ? html`<div class="block">
-      <div class="block-head"><b>${t("mem.trash")}</b><span>${data.trash.length}</span><span>${t("mem.trashHint")}</span></div>
+    ${data.trash.length || data.skills_trash.length ? html`<div class="block">
+      <div class="block-head"><b>${t("mem.trash")}</b><span>${data.trash.length + data.skills_trash.length}</span><span>${t("mem.trashHint")}</span></div>
       <div class="list">${data.trash.map((m) => html`<div class="list-item" key=${`t${m.id}`}><div class="grow">
         ${m.category === "profil"
           ? html`<b style="cursor:pointer" onClick=${() => setOpen({ ...open, [`t${m.id}`]: !open[`t${m.id}`] })}>${t("mem.oldProfile")}</b>
             ${open[`t${m.id}`] ? html`<div class="md skill-body" dangerouslySetInnerHTML=${{ __html: md(m.content) }}></div>` : null}`
           : html`<span>${m.content}</span>`}
         <div class="tags">${m.reason ? html`<span>${m.reason}</span>` : null}<span>${timeAgo(m.deleted_at)}</span></div></div>
-        <button class="btn ghost small" onClick=${async () => { await post(`/api/memory/trash/${m.id}/restore`); reload(); toast(t("mem.restored")); }}>${t("mem.restore")}</button></div>`)}</div>
+        <button class="btn ghost small" onClick=${async () => { await post(`/api/memory/trash/${m.id}/restore`); reload(); toast(t("mem.restored")); }}>${t("mem.restore")}</button></div>`)}
+      ${data.skills_trash.map((s) => html`<div class="list-item" key=${`s${s.id}`}><div class="grow">
+        <b style="cursor:pointer" onClick=${() => setOpen({ ...open, [`s${s.id}`]: !open[`s${s.id}`] })}>${t("mem.oldSkill", { name: s.name })}</b>
+        ${open[`s${s.id}`] ? html`<div class="md skill-body" dangerouslySetInnerHTML=${{ __html: md(s.content) }}></div>` : null}
+        <div class="tags">${s.user_id === null ? html`<span class="tag">${t("mem.shared")}</span>` : null}${s.reason ? html`<span>${s.reason}</span>` : null}<span>${timeAgo(s.deleted_at)}</span></div></div>
+        <button class="btn ghost small" onClick=${async () => { await post(`/api/skills/trash/${s.id}/restore`); reload(); toast(t("mem.restored")); }}>${t("mem.restore")}</button></div>`)}</div>
     </div>` : null}`;
 }
 

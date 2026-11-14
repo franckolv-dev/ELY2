@@ -368,3 +368,34 @@ async def test_a_memory_removed_by_the_clean_up_comes_back_from_the_bin(ely_url,
         await page.locator(".block", has_text="Souvenirs").locator(".list-item", has_text="Franck commande des frites").wait_for()
         await browser.close()
     assert "Franck commande des frites le mardi soir." in {m["content"] for m in store.list_memories(user["id"])}
+
+
+async def test_a_skill_merged_by_the_clean_up_comes_back_from_the_bin(ely_url, user):
+    """Réglages → Mémoire : une compétence fusionnée par le ménage s'affiche dans la corbeille avec sa raison et son
+    texte, et revient d'un clic parmi les compétences."""
+    from playwright.async_api import async_playwright
+
+    from ely.memory import store
+
+    sid, _ = store.save_skill(user["id"], "Veille Commerciale Multi-Source", "Trouver un produit sous un seuil de prix.",
+                              "Saisir le code postal de livraison pour lire le coût TTC livré.")
+    store.trash_skill(sid, "fusionnée dans « Veille prix sur les marchands français »")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR")
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.click(".settings-btn")
+        await page.click(".sheet nav button:has-text('Mémoire')")
+        item = page.locator(".block", has_text="Corbeille de la mémoire").locator(
+            ".list-item", has_text="Compétence : Veille Commerciale Multi-Source")
+        await item.wait_for()
+        assert "fusionnée dans « Veille prix sur les marchands français »" in await item.inner_text()
+        await item.locator("b").click()
+        await item.locator(".skill-body", has_text="code postal de livraison").wait_for()
+        await item.locator("button:has-text('Restaurer')").click()
+        await page.locator(".block", has_text="Compétences apprises").locator(
+            ".list-item", has_text="Veille Commerciale Multi-Source").wait_for()
+        await browser.close()
+    assert "Veille Commerciale Multi-Source" in {s["name"] for s in store.list_skills(user["id"])}

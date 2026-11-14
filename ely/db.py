@@ -115,6 +115,17 @@ CREATE TABLE IF NOT EXISTS skills (
     updated_at REAL NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS skills_fts USING fts5(name, description, content, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS skills_trash (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    content TEXT NOT NULL,
+    uses INTEGER DEFAULT 0,
+    reason TEXT DEFAULT '',
+    created_at REAL NOT NULL,
+    deleted_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS contacts (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

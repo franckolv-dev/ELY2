@@ -242,6 +242,48 @@ def delete_skill(user_id: int, sid: int, admin: bool = False) -> bool:
     return bool(db.run("DELETE FROM skills WHERE id = ? AND user_id = ?", (sid, user_id)))
 
 
+def trash_skill(sid: int, reason: str, replace_with: dict | None = None) -> None:
+    """La compétence sort de la liste, ou y est remplacée par `replace_with` (user_id, name, description, content, uses) ;
+    l'ancienne version reste restaurable 30 jours."""
+    s = db.one("SELECT * FROM skills WHERE id = ?", (sid,))
+    if not s:
+        return
+    db.insert("skills_trash", user_id=s["user_id"], name=s["name"], description=s["description"], content=s["content"],
+              uses=s["uses"], reason=reason, created_at=s["created_at"], deleted_at=now())
+    db.run("DELETE FROM skills_fts WHERE rowid = ?", (sid,))
+    if replace_with is None:
+        db.run("DELETE FROM skills WHERE id = ?", (sid,))
+        return
+    new = {k: replace_with[k] for k in ("user_id", "name", "description", "content", "uses")}
+    db.update("skills", "id = ?", (sid,), **new, updated_at=now())
+    db.run("INSERT INTO skills_fts(rowid, name, description, content) VALUES(?,?,?,?)",
+           (sid, new["name"], new["description"], new["content"]))
+
+
+def list_skill_trash(user: dict) -> list[dict]:
+    """Les compétences de la personne ; les partagées, que seul l'administrateur peut supprimer, dans sa corbeille à lui."""
+    return db.all("SELECT id, user_id, name, description, content, reason, deleted_at FROM skills_trash "
+                  "WHERE user_id = ? OR (user_id IS NULL AND ?) ORDER BY deleted_at DESC, id DESC",
+                  (user["id"], user["role"] == "admin"))
+
+
+def restore_skill(user: dict, tid: int) -> bool:
+    t = db.one("SELECT * FROM skills_trash WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND ?))",
+               (tid, user["id"], user["role"] == "admin"))
+    if not t:
+        return False
+    db.run("DELETE FROM skills_trash WHERE id = ?", (tid,))
+    same = db.one("SELECT id FROM skills WHERE lower(name) = lower(?) AND user_id IS ?", (t["name"], t["user_id"]))
+    if same:  # les deux versions s'échangent : celle qu'on quitte reste restaurable
+        trash_skill(same["id"], "remplacée par une version restaurée", replace_with=t)
+        return True
+    sid = db.insert("skills", user_id=t["user_id"], name=t["name"], description=t["description"], content=t["content"],
+                    uses=t["uses"], created_at=t["created_at"], updated_at=now())
+    db.run("INSERT INTO skills_fts(rowid, name, description, content) VALUES(?,?,?,?)",
+           (sid, t["name"], t["description"], t["content"]))
+    return True
+
+
 def relevant_skills(user_id: int, query: str, k: int = 2) -> list[dict]:
     q = fts_query(query)
     if not q:

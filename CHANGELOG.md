@@ -31,6 +31,14 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   périmées retirés, profil remis au propre. Ce qui sort de la mémoire reste 30 jours dans une corbeille
   (Réglages → Mémoire), d'où un bouton le restaure. Un souvenir enregistré exprès peut être fusionné, jamais supprimé ;
   un passage qui retirerait plus de la moitié d'une mémoire est refusé ; chaque compte est traité à part.
+- **Le ménage quotidien réunit aussi les compétences en double.** Ely n'en relit que deux avant une tâche : avec cinq
+  compétences pour le seul résumé matinal, quatre pour la veille de prix ou trois pour un PDF servi en blob, elle
+  tombait sur une version partielle. Le modèle d'escalade réunit celles qui décrivent la même procédure en une seule,
+  sans rien perdre de concret (adresses, sélecteurs, étapes, pièges). Chacun voit traiter ses propres compétences ;
+  les compétences partagées le sont dans le passage de l'administrateur, et une fusion qui en contient une reste
+  partagée, sans rien de personnel : une adresse e-mail propre à quelqu'un qui y passerait (l'identifiant Doctolib de
+  Franck) fait écarter la fusion. Une compétence de départ garde son nom, pour ne pas revenir en double au démarrage. Les anciennes versions vont 30 jours dans la corbeille de Réglages → Mémoire, d'où un bouton les
+  restaure ; un passage qui retirerait plus de la moitié des compétences est refusé.
 
 ## [4.3.0] — 2026-10-30
 
