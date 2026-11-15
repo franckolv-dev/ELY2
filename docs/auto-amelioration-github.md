@@ -14,8 +14,10 @@ Le pipeline précédent exécutait les tests, créait un commit sur `ely-self`, 
 4. Push du commit exact sur cette branche dédiée, sans force-push et sans pousser sur la branche principale.
 5. Création d'une PR, ou réutilisation d'une PR ouverte sur cette même branche. Description attribuant l'amélioration à Ely, dans le cadre de son auto-amélioration.
 6. Vérification de l'état OPEN, du SHA, de la branche source et de la branche cible de la PR distante.
-7. Activation locale et redémarrage comme auparavant, seulement après publication confirmée.
-8. Compte rendu avec le lien : **l'administrateur relit et fusionne la PR sur GitHub**. Aucune fusion GitHub automatique.
+7. Aucune activation locale : la proposition attend l'administrateur (notification, journal de Réglages → Auto-amélioration).
+8. Après relecture, « Appliquer » avec le mot de passe de l'administrateur active exactement ce commit, puis Ely
+   redémarre au calme (contrôle de santé et retour arrière du lanceur). La fusion de la PR sur GitHub reste à
+   l'administrateur. Aucune fusion GitHub automatique.
 
 ## Compte GitHub d'Ely (facultatif)
 

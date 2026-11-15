@@ -237,6 +237,29 @@ async def revert(iid: int, user=Depends(auth.admin_user)):
     return {"ok": True, "message": "Modification annulée. Redémarre Ely pour l'appliquer."}
 
 
+class ApplyIn(BaseModel):
+    password: str
+
+
+@router.post("/api/admin/improvements/{iid}/apply")
+async def apply_improvement(iid: int, body: ApplyIn, user=Depends(auth.admin_user)):
+    """Seule porte d'entrée du code proposé par Ely : l'administrateur valide avec son mot de passe, que le modèle
+    ne connaît pas ; une session ouverte ou un clic piloté à sa place ne suffit pas."""
+    stored = db.val("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
+    if not auth.verify_password(body.password, stored or ""):
+        raise HTTPException(403, "Mot de passe incorrect : rien n'est appliqué")
+    imp = db.one("SELECT kind, status, commit_sha FROM improvements WHERE id = ?", (iid,))
+    if imp and imp["kind"] == "code" and imp["status"] == "published" and imp["commit_sha"]:
+        res = await pipeline.apply(iid)
+    elif imp and imp["kind"] == "plugin" and imp["status"] == "proposed":
+        res = await plugins.apply_proposal(iid)
+    else:
+        raise HTTPException(400, "Rien à appliquer : seule une proposition en attente peut l'être")
+    if not res["ok"]:
+        raise HTTPException(400, res["message"])
+    return res
+
+
 # ---------------------------------------------------------------------- extensions MCP
 @router.get("/api/admin/mcp")
 def mcp_state(user=Depends(auth.admin_user)):

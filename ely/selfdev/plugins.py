@@ -2,6 +2,8 @@
 
 Un plugin est un fichier Python de data/plugins/ qui déclare un ou plusieurs outils
 avec le décorateur @tool. Un plugin qui ne se charge pas est désactivé automatiquement.
+Ely ne fait que proposer un plugin : son code n'est écrit, exécuté et chargé qu'après validation de
+l'administrateur (`apply_proposal`).
 """
 from __future__ import annotations
 
@@ -158,6 +160,33 @@ def list_plugins() -> list[dict]:
     off = disabled()
     return [{"name": p.stem, "enabled": p.stem not in off, "tools": LOADED.get(p.stem, []),
              "size": p.stat().st_size} for p in sorted(PLUGIN_DIR.glob("*.py"))]
+
+
+async def apply_proposal(iid: int) -> dict:
+    """Installe un plugin proposé, validé par l'administrateur : son code ne tourne qu'à partir d'ici. Refusé (il
+    quitte, plante, remplace un outil du cœur ou rate son selftest), l'ancienne version reste en place."""
+    imp = db.one("SELECT * FROM improvements WHERE id = ?", (iid,))
+    name = imp["detail"]
+    path = plugin_path(name)
+    old = path.read_text() if path.exists() else None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(imp["diff"], encoding="utf-8")
+    try:
+        await check_import(path)
+        tools = load_one(name)
+        result = await test_one(name)
+    except (Exception, SystemExit) as e:
+        if old is not None:
+            path.write_text(old)
+            load_one(name)
+        else:
+            _unload(name)
+            path.unlink(missing_ok=True)
+        return {"ok": False, "message": f"Plugin refusé (ancienne version conservée) : {e.__class__.__name__}: {e}"}
+    set_disabled(name, False)
+    db.update("improvements", "id = ?", (iid,), status="applied",
+              title=f"Plugin {name} {'mis à jour' if old else 'créé'} : {', '.join(tools)}")
+    return {"ok": True, "message": f"Plugin {name} actif : outils {', '.join(tools)} ({result})."}
 
 
 def plugin_path(name: str) -> Path:

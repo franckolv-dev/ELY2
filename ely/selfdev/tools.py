@@ -2,7 +2,8 @@
 
 `self_improve` (administrateur) lance une session d'amélioration. Dans cette session,
 Ely dispose d'outils pour mesurer ses performances, lire et modifier son propre code,
-écrire des plugins, ajuster ses leçons, tester et se redéployer.
+proposer des plugins, ajuster ses leçons et tester. Code et plugins sont des propositions :
+l'administrateur les applique avec son mot de passe (`pipeline.apply`, `plugins.apply_proposal`).
 """
 from __future__ import annotations
 
@@ -28,12 +29,13 @@ Méthode :
 2. Choisis le levier le plus simple et le plus sûr qui règle la cause :
    a) une leçon générale de comportement → ely_guidelines (effet immédiat, pour tous)
    b) une procédure qui marche → skill_save avec shared=true
-   c) un outil manquant ou plus fiable → ely_plugin (Python, chargé à chaud, sans redémarrage)
+   c) un outil manquant ou plus fiable → ely_plugin (Python, proposé : actif après validation de l'administrateur)
    d) un défaut ou une lenteur du cœur → ely_code / ely_edit dans la copie de travail, ely_test, puis ely_deploy.
 3. Cœur : changements petits et ciblés, un test ajouté pour chaque correction, ely_test vert avant ely_deploy.
    Ne supprime ni n'affaiblis jamais un test pour le faire passer. ely_deploy publie le commit testé sur une branche GitHub
-   et ouvre une PR attribuée à Ely (auto-amélioration). Rien n'est activé sur le Mac : l'administrateur relit, fusionne,
-   puis lance ./ely.sh update. Donne le lien de la PR et demande-lui de la relire ; laisse-lui la fusion GitHub.
+   et ouvre une PR attribuée à Ely (auto-amélioration) : c'est une proposition, rien n'est activé sur le Mac.
+   L'administrateur la relit puis l'applique dans Réglages, Auto-amélioration, avec son mot de passe. Donne le lien de la
+   PR ; ne fusionne jamais la PR et n'active rien toi-même.
    Les leçons, souvenirs et données privées restent hors du dépôt.
 4. Tu peux améliorer ton processus d'amélioration lui-même (ely/selfdev/, ce guide compris).
 5. Termine par un compte rendu : problèmes trouvés, améliorations appliquées, effet attendu, idées pour la suite.
@@ -54,14 +56,15 @@ Outils :
   mcp__ely__recall : souvenirs et conversations passées ; mcp__ely__ely_code : diff et reset de la copie ;
 - mcp__ely__ely_test : suite de tests sur la copie (pattern = filtre -k) ; tu n'as pas de terminal ;
 - mcp__ely__ely_deploy : tests, commit, push sur une branche GitHub dédiée et PR attribuée à Ely (auto-amélioration),
-  sans activation locale : l'administrateur relit et fusionne la PR, puis lance ./ely.sh update. Donne le lien de la
-  PR et demande-lui de la relire ; laisse-lui cette fusion ;
-- mcp__ely__ely_guidelines, mcp__ely__skill_save (shared=true), mcp__ely__ely_plugin : leçons, compétences, plugins à chaud.
+  sans activation locale : une proposition que l'administrateur relit puis applique dans Réglages, Auto-amélioration,
+  avec son mot de passe. Donne le lien de la PR ; ne fusionne jamais la PR ;
+- mcp__ely__ely_guidelines, mcp__ely__skill_save (shared=true) : leçons et compétences, effet immédiat ;
+  mcp__ely__ely_plugin : plugins proposés, actifs après validation de l'administrateur.
 Méthode : diagnostique d'abord (ely_metrics, puis ely_journal sur les cas concrets), puis choisis le levier le plus simple et le plus sûr qui règle
 la cause (leçon, compétence, plugin, code). Pour le code : changements petits et ciblés, un test de comportement pour
 chaque correction, ely_test vert avant ely_deploy ; ne supprime ni n'affaiblis jamais un test.
-Termine par un compte rendu en français, en vouvoyant l'administrateur : problèmes trouvés, améliorations appliquées
-(déployées ou non), effet attendu, idées pour la suite."""
+Termine par un compte rendu en français, en vouvoyant l'administrateur : problèmes trouvés, améliorations proposées
+ou appliquées, effet attendu, idées pour la suite."""
 CLAUDE_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
 CLAUDE_BRIDGE = ["ely_metrics", "ely_journal", "recall", "ely_code", "ely_test", "ely_deploy", "ely_guidelines", "skill_save", "ely_plugin"]
 
@@ -274,17 +277,29 @@ async def ely_test(ctx: ToolContext, pattern: str = "") -> ToolResult:
     return ToolResult(("✅ Tests OK\n" if ok else "❌ Tests en échec\n") + out, is_error=not ok)
 
 
-@tool("ely_deploy", "Teste et commit les modifications, pousse une branche GitHub et ouvre une PR que l'administrateur relit et fusionne. Rien n'est activé sur le Mac avant sa fusion et ./ely.sh update.",
+async def _tell_admin(ctx: ToolContext, what: str) -> None:
+    """Une proposition attend l'administrateur : il est prévenu (notification, Telegram) au lieu de la découvrir par hasard."""
+    from ..notify import notify
+
+    await notify(ctx.user_id, "Amélioration d'Ely à valider",
+                 f"{what} : à relire, puis à appliquer dans Réglages, Auto-amélioration (mot de passe demandé).",
+                 tag="selfdev-proposal")
+
+
+@tool("ely_deploy", "Teste et commit les modifications, pousse une branche GitHub et ouvre une PR : une proposition que l'administrateur relit puis applique avec son mot de passe. Rien n'est activé sur le Mac avant.",
       {"summary": {"type": "string", "description": "Résumé de l'amélioration (message de commit)"}},
       ["summary"], label="Déploiement", icon="🚀", admin_only=True, available=_selfdev, timeout=1200)
 async def ely_deploy(ctx: ToolContext, summary: str) -> ToolResult:
     res = await pipeline.deploy(summary, restart=not ctx.extra.get("defer_restart"))
     if res["ok"] and res.get("activated"):  # jamais aujourd'hui : une PR publiée n'est pas active, rien à redémarrer
         ctx.extra["deployed"] = True
+    if res["ok"]:
+        await _tell_admin(ctx, f"Code : {summary} ({res['pr_url']})")
     return ToolResult(res["message"], is_error=not res["ok"])
 
 
-@tool("ely_plugin", """Gère les plugins (outils Python écrits par Ely, actifs immédiatement sans redémarrage).
+@tool("ely_plugin", """Gère les plugins (outils Python écrits par Ely). write propose un plugin sans rien exécuter :
+il n'est installé et actif qu'après validation de l'administrateur (Réglages, Auto-amélioration).
 action=list · read(name) · write(name, code) · test(name) · disable(name) · enable(name).
 Modèle de plugin :
 ```python
@@ -310,25 +325,15 @@ async def ely_plugin(ctx: ToolContext, action: str, name: str = "", code: str = 
     if action == "read":
         return ToolResult(path.read_text() if path.exists() else "plugin introuvable", is_error=not path.exists())
     if action == "write":
-        old = path.read_text() if path.exists() else None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(code, encoding="utf-8")
-        try:
-            await plugins.check_import(path)
-            tools = plugins.load_one(name)
-            result = await plugins.test_one(name)
-        except (Exception, SystemExit) as e:
-            if old is not None:
-                path.write_text(old)
-                plugins.load_one(name)
-            else:
-                plugins._unload(name)
-                path.unlink(missing_ok=True)
-            return ToolResult(f"Plugin refusé (ancienne version conservée) : {e.__class__.__name__}: {e}", is_error=True)
-        plugins.set_disabled(name, False)
-        db.insert("improvements", kind="plugin", title=f"Plugin {name} {'mis à jour' if old else 'créé'} : {', '.join(tools)}",
-                  diff=code[:20000], status="applied", created_at=now())
-        return ToolResult(f"Plugin {name} actif : outils {', '.join(tools)} — {result}. Ils sont disponibles dès la prochaine tâche.")
+        try:  # compile ne fait que lire le code : rien ne tourne avant la validation de l'administrateur
+            compile(code, str(path), "exec")
+        except SyntaxError as e:
+            return ToolResult(f"Plugin refusé : erreur de syntaxe ligne {e.lineno} : {e.msg}", is_error=True)
+        iid = db.insert("improvements", kind="plugin", title=f"Plugin {name} proposé", detail=name, diff=code,
+                        status="proposed", created_at=now())
+        await _tell_admin(ctx, f"Plugin {name}")
+        return ToolResult(f"Plugin {name} proposé (n° {iid}) : rien n'est exécuté ni activé. L'administrateur le relit, puis "
+                          "l'applique dans Réglages, Auto-amélioration ; l'ancienne version, s'il y en a une, reste active d'ici là.")
     if action == "test":
         try:
             return ToolResult(await plugins.test_one(name))

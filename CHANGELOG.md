@@ -12,6 +12,17 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Auto-amélioration en mode proposition (décision du 15/11/2026)
+- **Ely propose, l'administrateur valide, le serveur applique.** Une modification du code (PR) et un plugin sont des
+  propositions, annoncées par une notification. « Appliquer » (Réglages → Auto-amélioration) demande le mot de passe
+  de l'administrateur, que le modèle ne connaît pas.
+- **Exactement ce qui a été relu.** Le code appliqué est le commit proposé, fusionné sans commit de fusion, même si la
+  copie de travail a avancé depuis ; une proposition partie d'une version dépassée, ou qui modifie `ely.sh`, est
+  refusée. Sauvegarde de la base, redémarrage quand plus personne n'a de tâche en cours, contrôle de santé et retour
+  arrière du lanceur comme avant.
+- **Le code d'un plugin proposé ne tourne pas** (seulement lu pour sa syntaxe) avant la validation ; l'ancienne
+  version reste active d'ici là. Les leçons et les compétences, du texte, restent immédiates.
+
 ### Sécurité (audit du 15/11/2026, lot 0)
 - **Le modèle ne voit plus aucun mot de passe du coffre.** `credentials get` rend le jeton `[coffre:service]` ; seule
   l'action `type` du navigateur le remplace, dans un champ de mot de passe d'une page HTTPS du site enregistré. Ailleurs,

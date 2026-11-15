@@ -457,6 +457,7 @@ function SelfDev({ openConversation }) {
   const [goal, setGoal] = useState("");
   const [guide, setGuide] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [pw, setPw] = useState({});
   if (!data) return html`<${Loading} />`;
   const m = data.metrics;
   const ok = (m.by_status.done || 0);
@@ -493,6 +494,13 @@ function SelfDev({ openConversation }) {
           <div class="tags"><span class="tag">${j.kind}</span><span>${j.status} · ${dateTime(j.created_at)}${j.commit_sha ? " · " + j.commit_sha.slice(0, 10) : ""}</span></div>
           ${detail?.id === j.id ? html`${detail.detail ? html`<div class="small muted">${detail.detail}</div>` : null}${detail.diff ? html`<pre class="diff">${detail.diff}</pre>` : null}` : null}</div>
         ${j.kind === "code" && j.status === "deployed" ? html`<button class="btn small" onClick=${async () => { if (confirm(t("self.revertConfirm"))) { try { const r = await post(`/api/admin/improvements/${j.id}/revert`); toast(r.message); reload(); } catch (e) { toast(e.message); } } }}>${t("self.revert")}</button>` : null}
+        ${(j.kind === "code" && j.status === "published") || (j.kind === "plugin" && j.status === "proposed") ? html`<div class="row nowrap">
+          <input class="input" type="password" autocomplete="current-password" style="width:150px;min-height:34px" placeholder=${t("self.applyPw")}
+            value=${pw[j.id] || ""} onInput=${(e) => setPw({ ...pw, [j.id]: e.target.value })} />
+          <button class="btn small primary" disabled=${!pw[j.id]} onClick=${async () => {
+            try { const r = await post(`/api/admin/improvements/${j.id}/apply`, { password: pw[j.id] }); setPw({ ...pw, [j.id]: "" }); toast(r.message, 7000); reload(); }
+            catch (e) { toast(e.message, 7000); }
+          }}>${t("self.apply")}</button></div>` : null}
       </div>`)}${!data.journal.length ? html`<${Empty}>${t("self.nothing")}<//>` : null}</div>
     <//>`;
 }
