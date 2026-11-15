@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import re
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -17,6 +19,40 @@ from .db import db
 log = logging.getLogger("ely.vault")
 
 PREFIX = "ely1:"
+
+# Le modèle ne voit jamais un mot de passe du coffre : il reçoit ce jeton, que seul le navigateur remplace.
+TOKEN = re.compile(r"\[coffre:([^\]]+)\]")
+
+
+def placeholder(service: str) -> str:
+    return f"[coffre:{service}]"
+
+
+def _site(url: str) -> str:
+    host = (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def fill(user_id: int, text: str, page_url: str, secret_field: bool) -> str:
+    """Remplace chaque jeton [coffre:service] par le mot de passe, seulement dans un champ de mot de passe d'une page
+    HTTPS du site enregistré pour ce service. Sinon ValueError : une page piégée ne reçoit rien."""
+    def secret(m: re.Match) -> str:
+        service = m.group(1).strip()
+        row = db.one("SELECT url, password FROM credentials WHERE user_id = ? AND lower(service) = lower(?)",
+                     (user_id, service))
+        if not row or not row["password"]:
+            raise ValueError(f"aucun mot de passe '{service}' dans le coffre")
+        site = _site(row["url"] or "")
+        if not site:
+            raise ValueError(f"aucune adresse enregistrée pour '{service}' : l'ajouter dans Réglages, Identifiants")
+        if not secret_field:
+            raise ValueError("un mot de passe ne se saisit que dans un champ de mot de passe")
+        page = urlsplit(page_url or "")
+        host = _site(page_url or "")
+        if page.scheme != "https" or not (host == site or host.endswith("." + site)):
+            raise ValueError(f"la page {page.hostname or page_url} n'est pas le site enregistré pour '{service}' ({site})")
+        return unseal(row["password"])
+    return TOKEN.sub(secret, text)
 
 
 def _fernet() -> Fernet:

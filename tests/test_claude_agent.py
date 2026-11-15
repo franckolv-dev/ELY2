@@ -100,11 +100,12 @@ async def test_self_improvement_is_entrusted_to_claude(fake, user, fake_repo, cl
     finally:
         runner.unsubscribe(user["id"], q)
     assert used == []  # aucun autre modèle n'a travaillé
-    assert "return a + b" in (fake_repo / "app.py").read_text()  # version active corrigée
-    assert published == [("corrige add", await pipeline.head())]
+    # PR publiée pour relecture ; la version active ne change pas et Ely ne redémarre pas
+    assert "return a - b" in (fake_repo / "app.py").read_text()
+    assert published == [("corrige add", (await pipeline.git("rev-parse", "HEAD", cwd=pipeline.WORKTREE))[1])]
     last = messages(cid)[-1]
     assert last["content"].startswith("Compte rendu") and last["model"] == OPUS
-    assert last_run(cid)["status"] == "done" and restarts == ["done"]
+    assert last_run(cid)["status"] == "done" and restarts == []
     assert db.one("SELECT * FROM usage WHERE user_id = ? AND model = ? AND purpose = 'selfdev' AND input_tokens = 12000",
                   (user["id"], OPUS))
     labels = []

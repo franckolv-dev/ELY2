@@ -158,9 +158,8 @@ async def snapshot() -> str:
 
 
 async def deploy(summary: str, restart: bool = True) -> dict:
-    """Tests, commit et PR, puis activation locale sauf si le lanceur lui-même change.
-    Un lanceur modifié nécessite une fusion et une relance complète par l'administrateur.
-    Sinon, restart=False reporte le redémarrage à l'appelant (par exemple une session Claude)."""
+    """Tests, commit et PR, sans activation locale : l'administrateur relit, fusionne, puis lance ./ely.sh update.
+    restart est gardé pour les appelants ; plus rien ne redémarre après un déploiement."""
     tested = await snapshot()
     ok, out = await run_tests()
     if not ok:
@@ -195,49 +194,14 @@ async def deploy(summary: str, restart: bool = True) -> dict:
         return {"ok": False, "sha": new_sha,
                 "message": f"Commit {new_sha} créé, mais publication GitHub non confirmée : {exc}. "
                            "Aucune activation locale. Vérifier la branche ely-improvement/" + new_sha + "."}
-    prev = await head()
-    # Le superviseur bash conserve ses anciennes fonctions en mémoire : un
-    # redémarrage de Python seul ne charge pas un lanceur corrigé.
-    code, changed = await git("diff", "--name-only", prev, new_sha)
-    if code:
-        return {"ok": False, "sha": new_sha, "pr_url": pr_url, "activated": False, "restart": False,
-                "message": "PR publiée mais fichiers modifiés invérifiables. Aucune activation locale.\n" + changed}
-    if "ely.sh" in changed.splitlines():
-        db.insert("improvements", kind="code", title=summary[:200],
-                  detail=f"PR : {pr_url} ; lanceur modifié, activation manuelle après fusion", diff=patch,
-                  commit_sha=new_sha, status="published", created_at=now())
-        return {"ok": True, "sha": new_sha, "pr_url": pr_url, "activated": False, "restart": False,
-                "message": f"PR GitHub publiée : {pr_url}. Le lanceur ely.sh est modifié : aucune activation locale ni redémarrage automatique. "
-                           "Demander à l'administrateur de fusionner puis de relancer le superviseur complet (pas seulement Python)."}
-    try:  # le code peut revenir en arrière, pas les données : une copie de la base d'avant l'activation
-        from ..backup import backup
-
-        saved = await asyncio.to_thread(backup, "avant-mise-a-jour")
-    except Exception as exc:
-        return {"ok": False, "sha": new_sha, "pr_url": pr_url, "activated": False, "restart": False,
-                "message": f"PR publiée : {pr_url}. Sauvegarde de la base impossible ({exc}) : aucune activation locale."}
-    code, out = await git("merge", "--ff-only", BRANCH)
-    if code:
-        return {"ok": False, "pr_url": pr_url,
-                "message": f"PR publiée : {pr_url}. Fusion locale impossible (modifications locales ?) : {out}. "
-                           "Demander à l'administrateur de relire et fusionner la PR."}
+    # Aucune activation locale : la version active ne change qu'après relecture et fusion de la PR par l'administrateur,
+    # puis ./ely.sh update. Une modification que personne n'a relue ne tourne jamais.
     db.insert("improvements", kind="code", title=summary[:200],
-              detail=f"{prev[:10]} → {new_sha[:10]} · PR : {pr_url} · base sauvegardée avant : {saved.name}", diff=patch,
-              commit_sha=new_sha, status="deployed", created_at=now())
-    (settings.data_dir / "selfdev").mkdir(parents=True, exist_ok=True)
-    (settings.data_dir / "selfdev" / "last_deploy.json").write_text(json.dumps({"prev": prev, "new": new_sha, "summary": summary, "at": now()}))
-    supervised = os.environ.get("ELY_SUPERVISED") == "1"
-    if supervised and restart:
-        restart_soon()
-    if not supervised:
-        after = "Redémarre Ely pour activer la nouvelle version."
-    elif restart:
-        after = "Redémarrage automatique dans quelques secondes (retour arrière automatique si problème)."
-    else:
-        after = "Ely redémarrera à la fin de cette session pour l'activer (retour arrière automatique si problème)."
-    return {"ok": True, "sha": new_sha, "restart": supervised, "pr_url": pr_url,
-            "message": "Déployé localement. " + after + f" PR GitHub ouverte : {pr_url}. "
-                       "Demander à l'administrateur de la relire et de la fusionner ; ne pas la fusionner automatiquement."}
+              detail=f"PR : {pr_url} ; activation par l'administrateur après relecture et fusion (./ely.sh update)",
+              diff=patch, commit_sha=new_sha, status="published", created_at=now())
+    return {"ok": True, "sha": new_sha, "pr_url": pr_url, "activated": False, "restart": False,
+            "message": f"PR GitHub publiée : {pr_url}. Rien n'est activé sur le Mac : l'administrateur relit et fusionne "
+                       "la PR, puis lance ./ely.sh update. Ne pas la fusionner automatiquement."}
 
 
 _waiting: set[asyncio.Task] = set()

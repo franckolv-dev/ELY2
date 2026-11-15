@@ -16,8 +16,12 @@ async def _noop(*a, **k):
 
 
 @pytest.fixture
-def site():
-    """Un marchand protégé : la fiche produit répond 403 aux lectures automatiques, le reste 404 ou 200."""
+def site(monkeypatch):
+    """Un marchand protégé : la fiche produit répond 403 aux lectures automatiques, le reste 404 ou 200. Il tourne
+    sur le Mac pour le test : l'administrateur l'ouvre comme il ouvrirait un hôte de son réseau."""
+    from ely.config import settings
+
+    monkeypatch.setattr(settings, "admin_internal_hosts", ["localhost", "127.0.0.1"])
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]

@@ -12,6 +12,18 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Sécurité (audit du 15/11/2026, lot 0)
+- **Le modèle ne voit plus aucun mot de passe du coffre.** `credentials get` rend le jeton `[coffre:service]` ; seule
+  l'action `type` du navigateur le remplace, dans un champ de mot de passe d'une page HTTPS du site enregistré. Ailleurs,
+  ou sans adresse enregistrée, la saisie est refusée. Les identifiants sans adresse doivent en recevoir une.
+- **Plus de "carte blanche".** Avant d'envoyer, publier, payer, supprimer, créer un compte ou accepter des conditions,
+  Ely demande confirmation, sauf si la personne a demandé cette action précise.
+- **Aucune modification de code n'est activée sans relecture.** La session nocturne est éteinte par défaut ;
+  `ely_deploy` publie la PR et n'active plus rien : l'administrateur fusionne, puis lance `./ely.sh update`.
+- **L'administrateur n'ouvre plus au modèle le réseau de la maison ni les fichiers du Mac.** Hôtes locaux et dossiers
+  permis seulement par `ELY_ADMIN_INTERNAL_HOSTS` et `ELY_ADMIN_PATHS` (vides par défaut) ; `file:` refusé ; le `.env`
+  et les données d'Ely (base, clé secrète, sauvegardes, fichiers des autres comptes) jamais accessibles aux outils.
+
 ### Corrigé
 - **Modifier une routine se fait vraiment.** « Inutile de m'envoyer la veille chaque jour si le prix n'a pas bougé » :
   un petit modèle répondait « c'est noté » sans toucher à la tâche planifiée. Une telle demande sans aucun outil
