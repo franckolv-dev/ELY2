@@ -6,7 +6,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import call, last_user_text, new_conversation, wait_idle
+from conftest import FakeProvider, call, last_user_text, new_conversation, wait_idle
 from test_agent import script, tool_results
 
 from ely.agent.runner import runner, save_message
@@ -136,6 +136,42 @@ async def test_slow_verification_does_not_hold_the_task(fake, user, monkeypatch)
     last = json.loads(db.val("SELECT data FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", (cid,)))
     assert last["content"].startswith("Demain à Béziers")
     assert len(calls) == 1
+
+
+async def test_a_slow_local_verifier_hands_the_verdict_to_the_next_model(fake, user, monkeypatch):
+    """Tâches 400 à 403 : qwen3.5-9b (LM Studio, rôle fast) réfléchissait au-delà du délai à chaque vérification,
+    toutes les routines finissaient « sans confirmation ». Le modèle suivant rend le verdict, et le local lent
+    n'est plus attendu à la vérification suivante."""
+    from ely.agent import loop
+    from ely.llm import registry
+
+    local = FakeProvider("lmstudio")
+    verifiers = []
+
+    async def slow(model, system, messages, tools):
+        verifiers.append(model)
+        await asyncio.sleep(30)
+        return '{"done": true, "missing": ""}'
+
+    def agent(model, system, messages, tools):
+        if "contrôleur qualité" in last_user_text(messages):
+            verifiers.append(model)
+            return '{"done": true, "missing": ""}'
+        return "Demain à Béziers : ciel couvert, 15 à 24 °C."
+
+    local.script = slow
+    registry.providers["lmstudio"] = local
+    registry.catalog["lmstudio"] = local.models
+    registry.status["lmstudio"] = "ok (2 modèles)"
+    db.set_setting("model_fast", "lmstudio:fast")
+    monkeypatch.setattr(loop, "VERIFY_DEADLINE", 0.3)
+    fake.script = agent
+    for _ in range(2):
+        cid = new_conversation(user)
+        res = await runner.submit(user, cid, "Quelle est la météo demain à Béziers ?")
+        await wait_idle(cid, timeout=5)
+        assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    assert verifiers == ["fast", "agent", "agent"]
 
 
 async def test_mac_stays_awake_only_while_a_task_works(fake, user, monkeypatch):
