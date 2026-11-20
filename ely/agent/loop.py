@@ -314,6 +314,31 @@ def rejection_note(missing: str, history: list[dict]) -> str:
     return text
 
 
+# Verdict au JSON abîmé (guillemets non échappés dans « missing », accolade finale absente, texte entre crochets avant) :
+# lfm3-omni-2b rendait deux verdicts illisibles sur un conseil de fine-tuning (tâche 379), finie « sans confirmation »
+DONE_FIELD = re.compile(r'"?done"?\s*:\s*"?(true|false)\b', re.I)
+MISSING_FIELD = re.compile(r'"missing"\s*:\s*"(.*)', re.S)
+
+
+def read_verdict(raw: str) -> tuple[bool, str]:
+    try:
+        v = parse_json_loose(raw)
+    except ValueError:
+        v = None
+    if isinstance(v, dict):
+        done = v.get("done")
+        if isinstance(done, str):  # « "false" » écrit en texte reste un refus
+            done = {"true": True, "false": False}.get(done.strip().lower())
+        if isinstance(done, bool):
+            return done, str(v.get("missing", ""))
+    raw = re.sub(r"<think>.*?</think>", "", raw or "", flags=re.S)
+    if m := DONE_FIELD.search(raw):
+        rest = MISSING_FIELD.search(raw)
+        missing = re.sub(r'"?\s*\}?\s*(?:```)?\s*$', "", rest.group(1)).strip() if rest else ""
+        return m.group(1).lower() == "true", missing
+    raise ValueError(f"verdict illisible : {raw[:200]}")
+
+
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "") -> tuple[bool | None, str]:
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
@@ -358,13 +383,8 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             left = deadline - asyncio.get_running_loop().time()
             raw = await asyncio.wait_for(registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
                                                            purpose="verify"), max(left, 0.01))
-            v = parse_json_loose(raw)
-            done = v.get("done")
-            if isinstance(done, str):  # « "false" » écrit en texte reste un refus
-                done = {"true": True, "false": False}.get(done.strip().lower())
-            if not isinstance(done, bool):
-                raise ValueError(f"verdict illisible : {raw[:200]}")
-            missing = str(v.get("missing", ""))[:600]
+            done, missing = read_verdict(raw)
+            missing = missing[:600]
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
                              or nothing_asked(objective, missing)):
                 return True, ""

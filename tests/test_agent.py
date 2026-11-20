@@ -977,6 +977,24 @@ async def test_refusal_that_asks_for_nothing_is_accepted(fake, user):
         assert await loop.verify(objective, history, answer, user["id"]) == (False, missing)
 
 
+async def test_damaged_verdict_json_is_still_read(fake, user):
+    """Tâche 379 : deux verdicts illisibles du petit contrôleur sur un conseil de fine-tuning, tâche finie « sans
+    confirmation ». Un verdict au JSON abîmé reste lu ; sans aucun verdict, la tâche reste non confirmée."""
+    from ely.agent import loop
+    raw = {}
+    fake.script = lambda model, system, messages, tools: raw["text"]
+
+    raw["text"] = '{"done": true, "missing": ""'
+    assert await loop.verify("Comment spécialiser Devstral ?", [], "Avec un LoRA.", user["id"]) == (True, "")
+    raw["text"] = '[Analyse] {"done": false, "missing": "Il faut citer la commande "mlx_lm.lora" et ses options."}'
+    assert await loop.verify("Comment spécialiser Devstral ?", [], "Avec un LoRA.", user["id"]) == (
+        False, 'Il faut citer la commande "mlx_lm.lora" et ses options.')
+    raw["text"] = '<think>"done": false ?</think>```json\n{"done": "true", "missing": ""}\n```'
+    assert await loop.verify("Comment spécialiser Devstral ?", [], "Avec un LoRA.", user["id"]) == (True, "")
+    raw["text"] = "Je ne sais pas."
+    assert await loop.verify("Comment spécialiser Devstral ?", [], "Avec un LoRA.", user["id"]) == (None, "")
+
+
 async def test_deep_research_done_with_a_single_search_is_relaunched_once(fake, user):
     """Tâche 371 : « fais une recherche approfondie… analyse de marché » de la traduction IDML, rendue par lfm3-omni-2b
     après un seul web_search (prix tirés des extraits, aucune page ouverte) ; le petit contrôleur acceptait."""
