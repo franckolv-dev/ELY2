@@ -14,6 +14,23 @@ from .db import db, now
 
 log = logging.getLogger("ely.scheduler")
 IMAGE_RETENTION = 30 * 86400  # captures d'écran et photos gardées 30 jours dans la base, puis allégées
+# La routine Gmail de Gert butait chaque matin sur invalid_grant depuis plus de deux semaines (tâches 316 à 406) : même
+# rapport « bloqué », escalade payée, personne prévenue (aucune destination de notification). Après trois exécutions
+# bloquées de suite, elle attend la reconnexion du compte, qui la relance d'elle-même au prochain horaire.
+GOOGLE_BLOCKED_RUNS = 3
+WAITING_GOOGLE = "en attente : reconnexion Google nécessaire (Réglages → Connexions)"
+
+
+def _waiting_google(s: dict) -> bool:
+    from .integrations import get
+
+    if not (get(s["user_id"], "google") or {}).get("reconnect_required"):
+        return False
+    runs = db.all("SELECT id FROM runs WHERE user_id = ? AND json_extract(state, '$.schedule_id') = ? ORDER BY id DESC LIMIT ?",
+                  (s["user_id"], s["id"], GOOGLE_BLOCKED_RUNS))
+    return len(runs) == GOOGLE_BLOCKED_RUNS and all(db.val(
+        "SELECT 1 FROM messages WHERE run_id = ? AND role = 'tool' AND json_extract(data, '$.is_error') "
+        "AND data LIKE '%invalid_grant%' LIMIT 1", (r["id"],)) for r in runs)
 
 
 async def run_due_schedules() -> None:
@@ -37,6 +54,9 @@ async def _launch(s: dict) -> None:
         db.update("schedules", "id = ?", (s["id"],), next_run=next_cron(s["cron"], user_tz(user)), last_run=now())
     else:
         db.update("schedules", "id = ?", (s["id"],), enabled=0, last_run=now())
+    if s["cron"] and _waiting_google(s):
+        db.update("schedules", "id = ?", (s["id"],), last_status=WAITING_GOOGLE)
+        return
     cid = s["conversation_id"]
     # la conversation d'origine peut avoir été supprimée, et son numéro repris par la conversation d'un autre compte
     if not cid or not db.one("SELECT id FROM conversations WHERE id = ? AND user_id = ?", (cid, user["id"])):

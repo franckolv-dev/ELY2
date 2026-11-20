@@ -397,6 +397,54 @@ async def test_a_failed_routine_tells_the_person(fake, user, monkeypatch):
     assert [(u, t) for u, t, _ in sent] == [(user["id"], "Ely · tâche planifiée en échec")] and "clé refusée" in sent[0][2]
 
 
+async def test_a_routine_blocked_by_google_waits_for_the_reconnection(fake, user):
+    """La routine Gmail a buté trois fois de suite sur invalid_grant et le compte reste à reconnecter : elle n'est plus
+    relancée pour rien ; dès la reconnexion, le prochain horaire la relance."""
+    from ely.db import now
+    from ely.scheduler import WAITING_GOOGLE, run_due_schedules
+
+    fake.script = lambda model, system, messages, tools: '{"done": true}' if model == "fast" else "Boîte nettoyée."
+    sid = _schedule(user, "Nettoie ma boîte Gmail")
+    cid = new_conversation(user)
+    for _ in range(3):
+        rid = db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="Nettoie ma boîte Gmail",
+                        state=json.dumps({"channel": "schedule", "schedule_id": sid}), created_at=now(), updated_at=now())
+        save_message(cid, rid, {"role": "tool", "tool_call_id": "t", "name": "email_search", "is_error": True,
+                                "content": "Erreur : Reconnexion Google nécessaire (invalid_grant) : jeton expiré ou révoqué."})
+    google = {"access_token": "jeton", "refresh_token": "r", "expires_at": time.time() + 3600}
+    integrations.put(user["id"], "google", {**google, "reconnect_required": True})
+    before = db.val("SELECT COUNT(*) FROM runs WHERE user_id = ?", (user["id"],))
+    await run_due_schedules()
+    s = db.one("SELECT * FROM schedules WHERE id = ?", (sid,))
+    assert db.val("SELECT COUNT(*) FROM runs WHERE user_id = ?", (user["id"],)) == before
+    assert s["last_status"] == WAITING_GOOGLE and s["enabled"] == 1 and s["next_run"] > time.time()
+
+    integrations.put(user["id"], "google", google)  # reconnexion par la personne
+    db.update("schedules", "id = ?", (sid,), next_run=time.time() - 5)
+    await run_due_schedules()
+    await wait_idle(db.val("SELECT conversation_id FROM schedules WHERE id = ?", (sid,)))
+    assert db.val("SELECT last_status FROM schedules WHERE id = ?", (sid,)) == "terminée"
+
+
+async def test_a_routine_blocked_once_by_google_still_runs(fake, user):
+    """Un seul échec invalid_grant (la routine a pu passer par la messagerie web) ne suspend rien."""
+    from ely.db import now
+    from ely.scheduler import run_due_schedules
+
+    fake.script = lambda model, system, messages, tools: '{"done": true}' if model == "fast" else "Aucun nouveau bulletin."
+    sid = _schedule(user, "Surveille les mails Digiposte")
+    cid = new_conversation(user)
+    rid = db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="Surveille les mails Digiposte",
+                    state=json.dumps({"channel": "schedule", "schedule_id": sid}), created_at=now(), updated_at=now())
+    save_message(cid, rid, {"role": "tool", "tool_call_id": "t", "name": "email_search", "is_error": True,
+                            "content": "Erreur : Reconnexion Google nécessaire (invalid_grant)."})
+    integrations.put(user["id"], "google", {"access_token": "jeton", "refresh_token": "r", "expires_at": time.time() + 3600,
+                                            "reconnect_required": True})
+    await run_due_schedules()
+    await wait_idle(db.val("SELECT conversation_id FROM schedules WHERE id = ?", (sid,)))
+    assert db.val("SELECT last_status FROM schedules WHERE id = ?", (sid,)) == "terminée"
+
+
 # ---------------------------------------------------------------------- comptes et conversations
 async def test_a_new_account_inherits_nothing_from_a_deleted_one(user):
     """Le compte supprimé avait le plus grand numéro : le suivant reprend ce numéro. Il ne voit ni ses fichiers, ni le
