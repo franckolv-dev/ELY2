@@ -26,7 +26,7 @@ from ..config import settings
 from ..db import db, now
 from ..llm import LLMError, claude_agent, parse_json_loose, registry
 from ..llm.base import LLMResponse, estimate_tokens, message_text
-from ..llm.registry import LOCAL
+from ..llm.registry import LOCAL, STALL_PENALTY
 from ..tools import EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
 from .prompts import STABLE, dynamic_block, today_text
 from .runner import ConvState, Runner, public_message, save_message
@@ -390,8 +390,17 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                 return True, ""
             return done, missing
         except TimeoutError:
-            log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
-            break
+            # qwen3.5-9b local (rôle fast) réfléchissait au-delà du délai à chaque vérification : aucun verdict en trois
+            # jours, 15 tâches sur 20 « sans confirmation » (tâches 400 à 403). Le modèle local trop lent passe en fin
+            # de chaîne et le suivant rend le verdict, avec son propre délai.
+            chain = registry.chain("fast")
+            slow = next((r for r in chain if registry.stalled.get(r, 0) <= time.time()), "")
+            if attempt or len(chain) < 2 or slow.partition(":")[0] not in LOCAL:
+                log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
+                break
+            log.info("vérification : %s sans réponse en %d s, relais au modèle suivant", slow, VERIFY_DEADLINE)
+            registry.stalled[slow] = time.time() + STALL_PENALTY
+            deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
         except Exception as e:  # réponse tronquée ou illisible : un nouvel essai, puis on ne bloque jamais l'utilisateur
             log.info("vérification impossible (essai %d) : %s", attempt + 1, e)
     return None, ""  # pas de verdict : la réponse est rendue, la tâche reste « non confirmée »
