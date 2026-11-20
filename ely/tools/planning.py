@@ -134,7 +134,9 @@ async def notify(ctx: ToolContext, message: str, title: str = "Ely") -> ToolResu
 
 
 @tool("credentials", """Coffre des identifiants de l'utilisateur pour se connecter aux sites (Doctolib, LinkedIn, impots.gouv…).
-action=get(service) · list · save(service, username, password, url?, notes?) — enregistre-les dès que l'utilisateur les donne.""",
+action=get(service) · list · save(service, username, password, url?, notes?) — enregistre-les dès que l'utilisateur les donne.
+get ne donne jamais le mot de passe : il renvoie le jeton [coffre:service]. Tape ce jeton tel quel avec browser type dans
+le champ de mot de passe du site enregistré : le navigateur le remplace lui-même, et seulement sur ce site.""",
       {"action": {"type": "string", "enum": ["get", "list", "save"]}, "service": {"type": "string"},
        "username": {"type": "string"}, "password": {"type": "string"}, "url": {"type": "string"}, "notes": {"type": "string"}},
       ["action"], label="Identifiants", icon="🔑", timeout=20)
@@ -157,5 +159,7 @@ async def credentials(ctx: ToolContext, action: str, service: str = "", username
     rows = db.all("SELECT * FROM credentials WHERE user_id = ? AND (lower(service) LIKE ? OR lower(url) LIKE ?)", (ctx.user_id, q, q))
     if not rows:
         return ToolResult(f"Aucun identifiant pour « {service} ». Demande-les avec ask_user puis enregistre-les (action=save).", is_error=True)
-    return ToolResult("\n".join(f"{r['service']} — url : {r['url'] or '?'} — identifiant : {r['username']} — mot de passe : {vault.unseal(r['password'])}"
-                                + (f" — notes : {r['notes']}" if r["notes"] else "") for r in rows))
+    return ToolResult("\n".join(f"{r['service']} — url : {r['url'] or '?'} — identifiant : {r['username']} — mot de passe : "
+                                + (vault.placeholder(r["service"]) if r["password"] else "aucun")
+                                + (f" — notes : {r['notes']}" if r["notes"] else "") for r in rows)
+                      + "\nLe jeton se tape tel quel avec browser type, dans le champ de mot de passe du site enregistré.")

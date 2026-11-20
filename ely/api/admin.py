@@ -164,7 +164,7 @@ def usage(days: float = 30, user=Depends(auth.admin_user)):
 # ---------------------------------------------------------------------- auto-amélioration
 @router.get("/api/admin/selfdev")
 def selfdev_state(user=Depends(auth.admin_user)):
-    return {"auto": db.get_setting("selfdev_auto", True), "hour": db.get_setting("selfdev_hour", 4),
+    return {"auto": db.get_setting("selfdev_auto", False), "hour": db.get_setting("selfdev_hour", 4),
             "guidelines": db.get_setting("learned_guidelines", ""), "plugins": plugins.list_plugins(),
             "journal": db.all("SELECT id, kind, title, detail, commit_sha, status, created_at, length(diff) AS diff_size "
                               "FROM improvements ORDER BY id DESC LIMIT 100"),

@@ -79,7 +79,7 @@ async def calendar_reminders() -> None:
 
 
 async def daily_self_improvement() -> None:
-    if not db.get_setting("selfdev_auto", True):
+    if not db.get_setting("selfdev_auto", False):  # éteinte tant que l'administrateur ne l'allume pas
         return
     local = dt.datetime.now(ZoneInfo(settings.timezone))
     hour = int(db.get_setting("selfdev_hour", 4))

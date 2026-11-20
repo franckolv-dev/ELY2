@@ -95,7 +95,7 @@ async def test_unverifiable_changed_files_prevent_activation(fake_repo, monkeypa
     monkeypatch.setattr(github, "publish_improvement", publish)
     monkeypatch.setattr(pipeline, "git", git)
     result = await pipeline.deploy("Correction", restart=False)
-    assert not result["ok"]
+    # aucune activation locale, que les fichiers modifiés soient vérifiables ou non : seule la PR est publiée
     assert result["activated"] is False and result["restart"] is False
-    assert "Aucune activation locale" in result["message"]
+    assert "Rien n'est activé" in result["message"]
     assert await pipeline.head() == previous

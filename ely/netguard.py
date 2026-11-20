@@ -1,8 +1,9 @@
-"""Adresses qu'un compte ordinaire peut faire joindre à Ely : Internet seulement.
+"""Adresses qu'Ely peut joindre pour un compte : Internet seulement.
 
 Ely tourne sur le Mac de la maison : sans cette garde, un membre de la famille (ou une page piégée qu'Ely lit pour lui)
 pourrait lui faire interroger ce qui n'est joignable que de l'intérieur : la box, le NAS, LM Studio, le service vocal,
-l'API d'Ely elle-même, les fichiers du Mac (file:). L'administrateur, lui, garde l'accès à son réseau.
+l'API d'Ely elle-même, les fichiers du Mac (file:). La règle vaut aussi pour l'administrateur : il n'ouvre que les
+hôtes qu'il liste dans ELY_ADMIN_INTERNAL_HOSTS, jamais file:.
 """
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlsplit
+
+from .config import settings
 
 
 async def is_internal(host: str) -> bool:
@@ -35,13 +38,15 @@ class Refused(Exception):
 
 async def refusal(url: str, is_admin: bool) -> str | None:
     """Raison du refus d'une adresse pour ce compte, ou None si elle est permise."""
-    if is_admin:
-        return None
     parts = urlsplit(url if "://" in url else f"https://{url}")
     if parts.scheme not in ("http", "https"):
-        return f"adresse {parts.scheme}: réservée à l'administrateur"
-    if await is_internal(parts.hostname or ""):
-        return f"{parts.hostname} est une adresse du réseau local, réservée à l'administrateur"
+        return f"adresse {parts.scheme}: refusée"
+    host = (parts.hostname or "").lower()
+    if await is_internal(host):
+        if is_admin and host in settings.admin_internal_hosts:
+            return None
+        return (f"{parts.hostname} est une adresse du réseau local ou du Mac, fermée à Ely"
+                + (" (l'administrateur peut l'ouvrir dans ELY_ADMIN_INTERNAL_HOSTS)" if is_admin else ""))
     return None
 
 

@@ -115,6 +115,11 @@ class Settings:
     allow_code: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE", True))
     # Python et terminal pour les comptes non administrateurs : ils tournent sur la machine, avec ses droits
     allow_code_for_all: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE_FOR_ALL", False))
+    # Hôtes du réseau local ouverts au compte administrateur (virgules), et dossiers du Mac lisibles par ses outils de
+    # fichiers (séparés par ":"). Vides par défaut : le réseau de la maison et les fichiers hors de l'espace restent fermés.
+    admin_internal_hosts: list = field(default_factory=lambda: [
+        h.strip().lower() for h in _env("ELY_ADMIN_INTERNAL_HOSTS").split(",") if h.strip()])
+    admin_paths: list = field(default_factory=lambda: [p for p in _env("ELY_ADMIN_PATHS").split(os.pathsep) if p])
 
     # Intégrations
     google_client_id: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_ID"))

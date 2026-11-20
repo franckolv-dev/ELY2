@@ -181,7 +181,7 @@ async def test_skills_are_injected_when_relevant(ctx):
 async def test_credentials(ctx):
     await execute(ctx, "credentials", {"action": "save", "service": "Doctolib", "username": "f@x.fr", "password": "s3cret"})
     r = await execute(ctx, "credentials", {"action": "get", "service": "doctolib"})
-    assert "s3cret" in r.content
+    assert "s3cret" not in r.content and "[coffre:Doctolib]" in r.content and "f@x.fr" in r.content
     r = await execute(ctx, "credentials", {"action": "get", "service": "impots"})
     assert r.is_error
 

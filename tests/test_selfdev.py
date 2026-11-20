@@ -112,18 +112,18 @@ async def test_code_self_modification_pipeline(dev_ctx, fake_repo: Path, monkeyp
     assert r.is_error  # zone protégée
     r = await execute(dev_ctx, "ely_test", {})
     assert not r.is_error, r.content
+    previous = await pipeline.head()
     r = await execute(dev_ctx, "ely_deploy", {"summary": "corrige add"})
     assert not r.is_error, r.content
-    assert "return a + b" in (fake_repo / "app.py").read_text()  # version active mise à jour
-    log = subprocess.run(["git", "log", "--oneline"], cwd=fake_repo, capture_output=True, text=True).stdout
+    # publiée pour relecture, jamais activée seule : la version active ne change qu'après fusion et ./ely.sh update
+    assert "return a - b" in (fake_repo / "app.py").read_text()
+    assert await pipeline.head() == previous
+    sha = (await pipeline.git("rev-parse", "HEAD", cwd=pipeline.WORKTREE))[1]
+    log = subprocess.run(["git", "log", "--oneline", sha], cwd=fake_repo, capture_output=True, text=True).stdout
     assert "ely-self: corrige add" in log
-    deployed = db.one("SELECT * FROM improvements WHERE kind = 'code' AND status = 'deployed' ORDER BY id DESC LIMIT 1")
-    # le code pourra revenir en arrière, pas les données : la base d'avant l'activation est copiée
-    from ely import backup
-
-    saved = backup.latest("avant-mise-a-jour")
-    assert saved and saved.name in deployed["detail"]
-    assert published == [("corrige add", await pipeline.head())]
+    row = db.one("SELECT * FROM improvements WHERE kind = 'code' ORDER BY id DESC LIMIT 1")
+    assert row["status"] == "published" and row["commit_sha"] == sha
+    assert published == [("corrige add", sha)]
     assert "https://github.com/example/ely/pull/1" in r.content
 
 

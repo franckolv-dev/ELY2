@@ -297,9 +297,9 @@ def test_claude_never_receives_elys_other_keys(monkeypatch):
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "jeton-claude"
 
 
-async def test_family_accounts_cannot_reach_the_home_network(client, user, member):
+async def test_family_accounts_cannot_reach_the_home_network(client, user, member, monkeypatch):
     """Un membre de la famille (ou une page piégée lue pour lui) ne fait pas interroger par Ely la box, le NAS,
-    LM Studio ou les fichiers du Mac ; l'administrateur garde l'accès à son réseau."""
+    LM Studio ou les fichiers du Mac ; l'administrateur non plus, sauf les hôtes qu'il liste."""
     lea = ToolContext(user=member, conversation_id=new_conversation(member), run_id=0, emit=_noop)
     for name, args in (("web_fetch", {"url": "http://127.0.0.1:1234/v1/models"}),
                        ("web_fetch", {"url": "http://192.168.1.1/"}),
@@ -308,8 +308,12 @@ async def test_family_accounts_cannot_reach_the_home_network(client, user, membe
         r = await execute(lea, name, args)
         assert r.is_error and "Adresse refusée" in r.content, (name, args, r.content)
     franck = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+    monkeypatch.setattr(settings, "admin_internal_hosts", [])
     r = await execute(franck, "web_fetch", {"url": "http://127.0.0.1:9/"})
-    assert "Adresse refusée" not in r.content  # refusée par personne : la connexion échoue d'elle-même
+    assert r.is_error and "Adresse refusée" in r.content  # fermé à l'administrateur aussi, par défaut
+    monkeypatch.setattr(settings, "admin_internal_hosts", ["127.0.0.1"])
+    r = await execute(franck, "web_fetch", {"url": "http://127.0.0.1:9/"})
+    assert "Adresse refusée" not in r.content  # hôte listé : la connexion échoue d'elle-même
 
     h = await login(client, member)
     r = await client.post("/api/integrations/email", headers=h,
@@ -402,14 +406,19 @@ def home_network(monkeypatch):
     server.shutdown()
 
 
-async def test_a_public_page_never_leads_web_fetch_into_the_home_network(home_network, user, member):
-    """Une page publique redirige vers la box : la redirection est vérifiée comme l'adresse de départ."""
+async def test_a_public_page_never_leads_web_fetch_into_the_home_network(home_network, user, member, monkeypatch):
+    """Une page publique redirige vers la box : la redirection est vérifiée comme l'adresse de départ, pour
+    l'administrateur aussi tant qu'il n'a pas listé la box."""
     lea = ToolContext(user=member, conversation_id=new_conversation(member), run_id=0, emit=_noop)
     r = await execute(lea, "web_fetch", {"url": f"http://localhost:{home_network}/public"})
     assert r.is_error and "Adresse refusée" in r.content and "SECRET" not in r.content
     franck = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+    monkeypatch.setattr(settings, "admin_internal_hosts", [])
     r = await execute(franck, "web_fetch", {"url": f"http://localhost:{home_network}/public"})
-    assert "SECRET-DE-LA-BOX" in r.content  # l'administrateur garde l'accès à son réseau
+    assert r.is_error and "Adresse refusée" in r.content and "SECRET" not in r.content
+    monkeypatch.setattr(settings, "admin_internal_hosts", ["127.0.0.1"])
+    r = await execute(franck, "web_fetch", {"url": f"http://localhost:{home_network}/public"})
+    assert "SECRET-DE-LA-BOX" in r.content  # la box listée par l'administrateur
 
 
 @pytest.mark.skipif(not __import__("os").environ.get("ELY_BROWSER_EXECUTABLE"), reason="Chromium absent")
@@ -540,7 +549,7 @@ async def test_passwords_and_tokens_are_encrypted_at_rest(user, monkeypatch):
     assert not r.is_error, r.content
     assert "Tr0ub4dor" not in db.val("SELECT password FROM credentials WHERE user_id = ? AND service = 'Doctolib'", (user["id"],))
     r = await execute(ctx, "credentials", {"action": "get", "service": "doctolib"})
-    assert "mot de passe : Tr0ub4dor&3" in r.content
+    assert "Tr0ub4dor" not in r.content and "[coffre:Doctolib]" in r.content  # le modèle ne voit qu'un jeton
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://t") as c:
         token = auth.create_session(user["id"])
         r = await c.post("/api/credentials", json={"service": "Impots", "username": "f", "password": "Imp0ts-2026"},
@@ -564,8 +573,11 @@ async def test_passwords_and_tokens_are_encrypted_at_rest(user, monkeypatch):
     assert "ancien" not in json.dumps(db.all("SELECT password FROM credentials WHERE user_id = ?", (user["id"],)))
     assert "ancien" not in db.val("SELECT data FROM integrations WHERE user_id = ? AND provider = 'email'", (user["id"],))
     assert integrations.get(user["id"], "email")["password"] == "ancien-imap"
+    # toujours utilisable par le navigateur, jamais montré au modèle
+    stored = db.val("SELECT password FROM credentials WHERE user_id = ? AND service = 'Doctolib'", (user["id"],))
+    assert vault.unseal(stored) == "ancien-clair"
     r = await execute(ctx, "credentials", {"action": "get", "service": "doctolib"})
-    assert "mot de passe : ancien-clair" in r.content
+    assert "ancien-clair" not in r.content and "[coffre:Doctolib]" in r.content
     # Telegram est retrouvé par son numéro de discussion : il reste lisible par la base
     assert db.val("SELECT user_id FROM integrations WHERE provider = 'telegram' AND json_extract(data, '$.chat_id') = 4242") == user["id"]
 
