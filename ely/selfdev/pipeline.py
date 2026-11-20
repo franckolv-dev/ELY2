@@ -2,9 +2,10 @@
 
 1. Ely travaille dans une copie git isolée (worktree, branche ely-self).
 2. La suite de tests doit passer dans cette copie.
-3. Les changements sont validés (commit), sauvegardés sur une branche GitHub avec une PR
-   à fusionner par l'administrateur, puis fusionnés dans la version active locale.
-4. Ely redémarre (code de sortie 42) ; le lanceur vérifie la santé de la nouvelle
+3. Les changements sont validés (commit) et proposés : branche GitHub et PR. Rien n'est activé.
+4. L'administrateur relit, puis valide avec son mot de passe (Réglages, Auto-amélioration) : `apply` fusionne
+   exactement le commit proposé dans la version active locale.
+5. Ely redémarre quand plus personne n'a de tâche en cours ; le lanceur vérifie la santé de la nouvelle
    version et revient automatiquement à la précédente en cas de problème.
 """
 from __future__ import annotations
@@ -158,7 +159,7 @@ async def snapshot() -> str:
 
 
 async def deploy(summary: str, restart: bool = True) -> dict:
-    """Tests, commit et PR, sans activation locale : l'administrateur relit, fusionne, puis lance ./ely.sh update.
+    """Tests, commit et PR : une proposition, sans activation locale (voir `apply`).
     restart est gardé pour les appelants ; plus rien ne redémarre après un déploiement."""
     tested = await snapshot()
     ok, out = await run_tests()
@@ -194,14 +195,54 @@ async def deploy(summary: str, restart: bool = True) -> dict:
         return {"ok": False, "sha": new_sha,
                 "message": f"Commit {new_sha} créé, mais publication GitHub non confirmée : {exc}. "
                            "Aucune activation locale. Vérifier la branche ely-improvement/" + new_sha + "."}
-    # Aucune activation locale : la version active ne change qu'après relecture et fusion de la PR par l'administrateur,
-    # puis ./ely.sh update. Une modification que personne n'a relue ne tourne jamais.
-    db.insert("improvements", kind="code", title=summary[:200],
-              detail=f"PR : {pr_url} ; activation par l'administrateur après relecture et fusion (./ely.sh update)",
+    # Aucune activation locale : la version active ne change qu'après validation de l'administrateur (`apply`).
+    # Une modification que personne n'a relue ne tourne jamais.
+    db.insert("improvements", kind="code", title=summary[:200], detail=f"PR : {pr_url}",
               diff=patch, commit_sha=new_sha, status="published", created_at=now())
     return {"ok": True, "sha": new_sha, "pr_url": pr_url, "activated": False, "restart": False,
-            "message": f"PR GitHub publiée : {pr_url}. Rien n'est activé sur le Mac : l'administrateur relit et fusionne "
-                       "la PR, puis lance ./ely.sh update. Ne pas la fusionner automatiquement."}
+            "message": f"Proposition publiée : {pr_url}. Rien n'est activé sur le Mac : l'administrateur relit, puis "
+                       "l'applique dans Réglages, Auto-amélioration (mot de passe demandé). Ne pas fusionner la PR."}
+
+
+async def apply(iid: int) -> dict:
+    """Active une proposition de code validée par l'administrateur : exactement le commit testé et relu, jamais la
+    copie de travail telle qu'elle est devenue depuis. Sauvegarde de la base, fusion locale sans commit de fusion,
+    puis redémarrage au calme ; le lanceur vérifie la santé et revient en arrière si besoin."""
+    imp = db.one("SELECT * FROM improvements WHERE id = ?", (iid,))
+    sha = imp["commit_sha"]
+    prev = await head()
+    if (await git("cat-file", "-e", f"{sha}^{{commit}}"))[0]:
+        return {"ok": False, "message": f"Commit {sha[:10]} introuvable sur le Mac : rien n'est appliqué, la proposition est à refaire."}
+    if (await git("merge-base", "--is-ancestor", prev, sha))[0]:
+        return {"ok": False, "message": "Cette proposition ne part plus de la version active (une autre amélioration ou une "
+                "mise à jour est passée depuis) : rien n'est appliqué. Relancer une session pour la refaire."}
+    code, changed = await git("diff", "--name-only", prev, sha)
+    if code:
+        return {"ok": False, "message": "Fichiers modifiés invérifiables : rien n'est appliqué.\n" + changed}
+    # Le superviseur bash conserve ses anciennes fonctions en mémoire : un redémarrage de Python seul ne charge pas
+    # un lanceur corrigé.
+    if "ely.sh" in changed.splitlines():
+        return {"ok": False, "message": "Cette proposition modifie le lanceur ely.sh : rien n'est appliqué ici. Fusionner la PR "
+                "sur GitHub, puis lancer ./ely.sh update et relancer le service complet (pas seulement Python)."}
+    try:  # le code peut revenir en arrière, pas les données : une copie de la base d'avant l'activation
+        from ..backup import backup
+
+        saved = await asyncio.to_thread(backup, "avant-mise-a-jour")
+    except Exception as exc:
+        return {"ok": False, "message": f"Sauvegarde de la base impossible ({exc}) : rien n'est appliqué."}
+    code, out = await git("merge", "--ff-only", sha)
+    if code:
+        return {"ok": False, "message": f"Fusion locale impossible (modifications locales ?) : {out}. Rien n'est appliqué."}
+    db.update("improvements", "id = ?", (iid,), status="deployed",
+              detail=f"{imp['detail']} · appliquée : {prev[:10]} → {sha[:10]} · base sauvegardée avant : {saved.name}")
+    (settings.data_dir / "selfdev").mkdir(parents=True, exist_ok=True)
+    (settings.data_dir / "selfdev" / "last_deploy.json").write_text(
+        json.dumps({"prev": prev, "new": sha, "summary": imp["title"], "at": now()}))
+    if os.environ.get("ELY_SUPERVISED") != "1":
+        return {"ok": True, "message": "Appliquée. Redémarre Ely pour l'activer."}
+    restart_soon()
+    return {"ok": True, "message": "Appliquée. Ely redémarre dès que plus personne n'a de tâche en cours, puis vérifie "
+                                   "sa santé (retour automatique à la version précédente en cas d'échec)."}
 
 
 _waiting: set[asyncio.Task] = set()

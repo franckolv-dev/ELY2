@@ -229,11 +229,14 @@ d'insatisfaction, coût) et s'améliore sur quatre niveaux, du plus léger au pl
 
 1. **Leçons** : consignes générales ajoutées à chaque tâche. Effet immédiat.
 2. **Compétences partagées** : procédures qui marchent, réutilisables par tous.
-3. **Nouveaux outils** : Ely écrit ses propres plugins Python, chargés à chaud, sans redémarrage. Un plugin qui
-   plante est refusé ou désactivé automatiquement.
+3. **Nouveaux outils** : Ely propose ses propres plugins Python. Rien n'est exécuté avant votre validation
+   (Réglages → Auto-amélioration, bouton « Appliquer » et mot de passe) ; le plugin est alors chargé à chaud, sans
+   redémarrage. Un plugin qui plante est refusé ou désactivé automatiquement.
 4. **Son propre code** : Ely lit et modifie son code dans une **copie git isolée**, lance la **suite de tests**,
-   puis valide, **publie la modification sur GitHub** (une pull request que vous relisez et fusionnez), l'active et
-   **redémarre**. Un déploiement qui retire un test est refusé. Le lanceur `ely.sh` vérifie la santé de la nouvelle
+   puis valide et **propose la modification** (une pull request sur GitHub, et une notification). Rien n'est activé
+   avant votre validation : vous relisez, puis « Appliquer » avec votre mot de passe active **exactement le commit
+   proposé** et Ely **redémarre** dès que plus personne n'a de tâche en cours. Une proposition partie d'une version
+   dépassée, ou qui touche au lanceur, n'est pas appliquée. Un déploiement qui retire un test est refusé. Le lanceur `ely.sh` vérifie la santé de la nouvelle
    version et **revient automatiquement à la précédente** si elle ne démarre pas ou plante à répétition (vos
    modifications locales sont mises de côté, jamais écrasées). Chaque changement est dans le journal, avec son diff et
    un bouton « Annuler ».
@@ -242,7 +245,8 @@ Pour comprendre un échec, la session relit le déroulé complet des tâches pas
 refus du contrôleur) : « analyse pourquoi tu as échoué à commander sur tel site » suffit.
 
 C'est **récursif** : le processus d'amélioration (`ely/selfdev/`) fait lui-même partie du code qu'Ely peut améliorer.
-Une session tourne chaque nuit à 4 h s'il y a eu de l'activité (désactivable). L'administrateur peut en lancer une à
+Une session peut tourner chaque nuit s'il y a eu de l'activité (Réglages → Auto-amélioration, éteinte par défaut) :
+elle ne fait que proposer. L'administrateur peut en lancer une à
 la main (Réglages → Auto-amélioration), ou simplement demander dans le chat : « améliore-toi pour… ». Ces sessions
 utilisent leur propre modèle (Réglages → Modèles → Auto-amélioration ; automatique : le modèle d'escalade).
 
