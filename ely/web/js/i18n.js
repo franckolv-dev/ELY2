@@ -113,6 +113,8 @@ const FR = {
   "mem.add": "Ajouter", "mem.used": "· utilisé {n}×", "mem.forget": "Oublier", "mem.none": "Aucun souvenir pour l'instant.",
   "mem.skills": "Compétences apprises", "mem.skillsHint": "Procédures mises au point en réussissant des tâches, réutilisées automatiquement.",
   "mem.shared": "partagée", "mem.skillUsed": "{d} · utilisée {n}×", "mem.deleteSkill": "Supprimer cette compétence ?",
+  "mem.trash": "Corbeille de la mémoire", "mem.trashHint": "Ce que le ménage quotidien a retiré ou remplacé, gardé 30 jours.",
+  "mem.restore": "Restaurer", "mem.restored": "Restauré", "mem.oldProfile": "Ancienne version du profil",
   // connexions
   "conn.chromeHint": "Ely agit dans votre Chrome, avec vos sessions (messagerie, Doctolib…), dans une fenêtre à part.",
   "conn.useChrome": "Utiliser mon Chrome plutôt que le navigateur interne",
@@ -336,6 +338,8 @@ const EN = {
   "mem.add": "Add", "mem.used": "· used {n}×", "mem.forget": "Forget", "mem.none": "No memories yet.",
   "mem.skills": "Learned skills", "mem.skillsHint": "Procedures worked out by completing tasks, reused automatically.",
   "mem.shared": "shared", "mem.skillUsed": "{d} · used {n}×", "mem.deleteSkill": "Delete this skill?",
+  "mem.trash": "Memory bin", "mem.trashHint": "What the daily clean-up removed or replaced, kept for 30 days.",
+  "mem.restore": "Restore", "mem.restored": "Restored", "mem.oldProfile": "Previous version of the profile",
   "conn.chromeHint": "Ely works in your Chrome, with your sessions (email, Doctolib…), in a separate window.",
   "conn.useChrome": "Use my Chrome instead of the built-in browser",
   "conn.chromeOn": "A verification code sent by email? Ely reads it herself in your mailbox open in Chrome. When Chrome is closed, she falls back to her built-in browser.",

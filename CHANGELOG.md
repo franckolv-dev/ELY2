@@ -20,12 +20,23 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   contrôleur n'exige plus de preuve déjà apportée ni de nouvel envoi : quatre messages Telegram pour un seul nettoyage
   Gmail, c'est fini.
 - **« Je préfère le tutoiement » est retenu**, comme « je préfère que tu me tutoies » ou « arrête le tutoiement ».
+- **Les routines ne remplissent plus la mémoire.** Après chaque tâche planifiée, le petit modèle local tirait du compte
+  rendu des « faits » (« aucune facture trouvée », « le bulletin de septembre est déjà traité ») et, à chaque passage
+  réussi, une compétence de plus : 69 des 210 souvenirs de Franck, et cinq compétences pour le seul résumé matinal. Le
+  compte rendu d'une routine n'est plus appris ; ce que la personne dit ensuite dans la conversation, si.
 - **Le coût affiché de Claude suit le vrai prix du cache.** La consommation (Réglages) et le rapport de
   l'auto-amélioration comptaient le cache relu au dixième du prix d'entrée pour tous les modèles. Claude Fable 5.1
   le facture au quarantième et Claude Opus 5.5 au vingtième : une nuit d'auto-amélioration sur Fable 5.1 s'affichait
   autour de 5,60 $ pour un coût réel de 3,50 à 3,90 $. Chaque modèle a désormais son prix de relecture du cache ;
   Claude Fable 5 garde le sien (1 $ le million). Le cache écrit reste compté au prix d'entrée, faute de distinction
   dans la table `usage` : le coût affiché reste un peu en dessous du coût réel.
+
+### Ajouté
+- **Ménage quotidien de la mémoire.** Une fois par jour, quand Ely n'a travaillé à rien depuis 30 minutes, le modèle
+  d'escalade relit la mémoire de chaque personne qui a changé : doublons fusionnés, comptes rendus et informations
+  périmées retirés, profil remis au propre. Ce qui sort de la mémoire reste 30 jours dans une corbeille
+  (Réglages → Mémoire), d'où un bouton le restaure. Un souvenir enregistré exprès peut être fusionné, jamais supprimé ;
+  un passage qui retirerait plus de la moitié d'une mémoire est refusé ; chaque compte est traité à part.
 
 ## [4.3.0] — 2026-10-30
 

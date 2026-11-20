@@ -142,7 +142,17 @@ function Memory() {
         <div class="tags">${s.user_id === null ? html`<span class="tag">${t("mem.shared")}</span>` : null}<span>${t("mem.skillUsed", { d: s.description, n: s.uses })}</span></div>
         ${open[s.id] ? html`<div class="md skill-body" dangerouslySetInnerHTML=${{ __html: md(s.content) }}></div>` : null}</div>
         <${TrashBtn} onClick=${async () => { if (confirm(t("mem.deleteSkill"))) { await del(`/api/skills/${s.id}`); reload(); } }} /></div>`)}</div>
-    </div>`;
+    </div>
+    ${data.trash.length ? html`<div class="block">
+      <div class="block-head"><b>${t("mem.trash")}</b><span>${data.trash.length}</span><span>${t("mem.trashHint")}</span></div>
+      <div class="list">${data.trash.map((m) => html`<div class="list-item" key=${`t${m.id}`}><div class="grow">
+        ${m.category === "profil"
+          ? html`<b style="cursor:pointer" onClick=${() => setOpen({ ...open, [`t${m.id}`]: !open[`t${m.id}`] })}>${t("mem.oldProfile")}</b>
+            ${open[`t${m.id}`] ? html`<div class="md skill-body" dangerouslySetInnerHTML=${{ __html: md(m.content) }}></div>` : null}`
+          : html`<span>${m.content}</span>`}
+        <div class="tags">${m.reason ? html`<span>${m.reason}</span>` : null}<span>${timeAgo(m.deleted_at)}</span></div></div>
+        <button class="btn ghost small" onClick=${async () => { await post(`/api/memory/trash/${m.id}/restore`); reload(); toast(t("mem.restored")); }}>${t("mem.restore")}</button></div>`)}</div>
+    </div>` : null}`;
 }
 
 // ---------------------------------------------------------------- connexions

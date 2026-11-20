@@ -59,6 +59,10 @@ def address_request(text: str) -> str | None:
 
 
 async def learn_from_run(user: dict, conversation_id: int, run_id: int) -> dict | None:
+    # Le compte rendu d'une routine n'apprend rien de durable : chaque jour, « aucune facture trouvée » devenait un
+    # souvenir, et chaque passage réussi une compétence de plus (cinq pour le seul résumé matinal de Franck)
+    if json.loads(db.val("SELECT state FROM runs WHERE id = ?", (run_id,)) or "{}").get("channel") == "schedule":
+        return None
     asked = [address_request(message_text(json.loads(r["data"]))) for r in db.all(
         "SELECT data FROM messages WHERE conversation_id = ? AND run_id = ? AND role = 'user' ORDER BY id", (conversation_id, run_id))]
     asked = [a for a in asked if a]
