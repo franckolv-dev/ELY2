@@ -402,6 +402,31 @@ async def test_delegate_runs_subagents_in_parallel(fake, user):
     assert "Rapport" in last["content"]
 
 
+async def test_subagent_out_of_steps_still_reports_what_it_saw(fake, user, monkeypatch):
+    """Tâche 410 : le sous-agent Outlook a enchaîné les actions jusqu'à sa limite d'étapes sans écrire une ligne, et
+    l'agent principal n'a reçu que « (limite d'étapes atteinte) ». À la limite, le sous-agent rend son rapport partiel."""
+    from ely.agent import loop
+
+    monkeypatch.setattr(loop.run_subagent, "__defaults__", (3,))
+
+    def agent(messages, tools):
+        if "Ta sous-tâche" in last_user_text(messages[:1]):
+            if "Limite d'étapes atteinte" in last_user_text(messages):
+                return f"Rapport partiel : {len(tool_results(messages))} contacts enregistrés, agenda non consulté."
+            return call("contacts_save", name=f"Contact {len(tool_results(messages))}")
+        if not tool_results(messages):
+            return call("delegate", tasks=["Enregistre les contacts puis consulte l'agenda"])
+        return tool_results(messages)[-1]["content"]
+
+    fake.script = script(agent)
+    cid = new_conversation(user)
+    await runner.submit(user, cid, "Enregistre les contacts puis consulte l'agenda, en parallèle")
+    await wait_idle(cid)
+    last = json.loads(db.one("SELECT data FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+                             (cid,))["data"])
+    assert "Rapport partiel : 3 contacts enregistrés, agenda non consulté." in last["content"]
+
+
 def _three_providers(fake):
     """LM Studio choisi pour l'agent, abonnement ChatGPT pour l'escalade, et une clé Anthropic jamais choisie."""
     from conftest import FakeProvider

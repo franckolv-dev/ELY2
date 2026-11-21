@@ -989,4 +989,13 @@ async def run_subagent(parent: ToolContext, task: str, context: str, idx: int, m
                 m["images"] = res.images
             history.append(m)
         elide(history, keep_last=6)
-    return f"(limite d'étapes atteinte) {last}"
+    # tâche 410 : le sous-agent Outlook a épuisé ses étapes sans jamais écrire de texte, 5 min 30 pour un rapport vide ;
+    # il rend donc ce qu'il a constaté, comme l'agent principal à sa propre limite
+    history.append({"role": "user", "kind": "control", "content": "[Limite d'étapes atteinte] N'appelle plus d'outil. Rends "
+                    "maintenant ton rapport avec ce que tu as réellement constaté, et dis clairement ce qui n'a pas pu être fait."})
+    try:
+        resp = await registry.chat(role=role, system=system, messages=history, tools=schemas, user_id=parent.user_id, purpose="subagent")
+        last = resp.to_message()["content"] or last
+    except LLMError as e:
+        log.info("rapport final du sous-agent : %s", e)
+    return f"(limite d'étapes atteinte, rapport partiel) {last}"
