@@ -25,6 +25,9 @@ for _k in _config._FROM_FILE - {"ELY_BROWSER_EXECUTABLE"}:
     os.environ.pop(_k, None)
 _config._BOOT_ENV |= _config._FROM_FILE
 _config._FROM_FILE = set()
+# Les pages de test du navigateur sont servies sur la machine : le compte administrateur des tests y a accès
+# (les tests de netguard fixent eux-mêmes admin_internal_hosts).
+os.environ["ELY_ADMIN_INTERNAL_HOSTS"] = "127.0.0.1,localhost"
 _config.settings.__init__()
 
 import asyncio  # noqa: E402
