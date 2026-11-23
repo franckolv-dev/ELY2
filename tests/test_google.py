@@ -100,7 +100,7 @@ async def test_email_manage_trashes_and_files_invoices_in_gmail(user, monkeypatc
     seen.clear()
     r = await execute(ctx, "email_manage", {"ids": ["f1"], "action": "label", "label": "factures"})
     assert not r.is_error, r.content
-    assert seen[-1] == ("POST", "/messages/batchModify", {"ids": ["f1"], "addLabelIds": ["Label_7"], "removeLabelIds": ["INBOX"]})
+    assert seen[-1] == ("POST", "/messages/batchModify", {"ids": ["f1"], "addLabelIds": ["Label_7"], "removeLabelIds": ["INBOX", "SPAM"]})
 
     seen.clear()
     r = await execute(ctx, "email_manage", {"ids": ["f2"], "action": "label", "label": "Factures/2026"})
@@ -109,6 +109,50 @@ async def test_email_manage_trashes_and_files_invoices_in_gmail(user, monkeypatc
 
     r = await execute(ctx, "email_manage", {"ids": ["f3"], "action": "label"})
     assert r.is_error
+
+
+async def test_spam_false_positives_go_back_to_inbox(user, monkeypatch):
+    """Tâche 422 : folder=SPAM cherchait hors du spam, et label=INBOX échouait (« Cannot both add and remove the same label »)."""
+    import json
+
+    from conftest import new_conversation
+
+    from ely.tools import ToolContext, execute
+
+    async def _noop(*a, **k):
+        pass
+
+    put(user["id"], "google", {"access_token": "jeton", "refresh_token": "", "expires_at": time.time() + 3600})
+    seen: list[tuple] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/messages") and request.method == "GET":
+            seen.append(("q", request.url.params["q"]))
+            return httpx.Response(200, json={"messages": [{"id": "s1"}]})
+        if path.endswith("/labels"):
+            return httpx.Response(200, json={"labels": [{"id": "INBOX", "name": "INBOX"}, {"id": "SPAM", "name": "SPAM"}]})
+        if path.endswith("batchModify"):
+            body = json.loads(request.content)
+            if set(body["addLabelIds"]) & set(body["removeLabelIds"]):
+                return httpx.Response(400, json={"error": {"code": 400, "message": "Cannot both add and remove the same label"}})
+            seen.append(("modify", body))
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json={"snippet": "x", "labelIds": ["SPAM", "UNREAD"], "payload": {"headers": [
+            {"name": "Subject", "value": "Indy : vérifiez votre identité"}]}})
+
+    fake_gmail(monkeypatch, handler)
+    ctx = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+
+    r = await execute(ctx, "email_search", {"folder": "SPAM", "query": "after:2026/11/18"})
+    assert not r.is_error and "Indy" in r.content
+    assert seen[-1][1].startswith("in:spam ") and "2026" in seen[-1][1]
+    r = await execute(ctx, "email_search", {"query": "in:spam"})
+    assert seen[-1] == ("q", "in:spam")
+
+    r = await execute(ctx, "email_manage", {"ids": ["s1"], "action": "label", "label": "INBOX"})
+    assert not r.is_error, r.content
+    assert seen[-1] == ("modify", {"ids": ["s1"], "addLabelIds": ["INBOX"], "removeLabelIds": ["SPAM"]})
 
 
 async def test_trash_keeps_mail_from_correspondents(user, monkeypatch):
