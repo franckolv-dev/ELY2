@@ -214,10 +214,24 @@ async def gmail_search_page(user_id: int, query: str, limit: int, page_token: st
             m = await api(user_id, "GET", f"{GMAIL}/messages/{mid}", params={
                 "format": "metadata", "metadataHeaders": ["From", "To", "Subject", "Date"]})
         return {"id": mid, "from": _header(m, "From"), "to": _header(m, "To"), "subject": _header(m, "Subject"),
-                "date": _header(m, "Date"), "snippet": m.get("snippet", ""), "unread": "UNREAD" in m.get("labelIds", [])}
+                "date": _header(m, "Date"), "snippet": m.get("snippet", ""), "unread": "UNREAD" in m.get("labelIds", []),
+                "label_ids": m.get("labelIds", [])}
 
-    return {"messages": list(await asyncio.gather(*(meta(i) for i in ids))),
-            "next_page_token": res.get("nextPageToken", "")}
+    messages = list(await asyncio.gather(*(meta(i) for i in ids)))
+    # Emplacement et libellés visibles : l'agent affirmait des factures « libellées Factures et hors de la boîte de
+    # réception » qui y étaient encore, et le contrôleur ne pouvait pas trancher (tâche 425, six refus)
+    names = {}
+    if any(lid.startswith("Label_") for m in messages for lid in m["label_ids"]):
+        names = {x["id"]: x["name"] for x in (await api(user_id, "GET", f"{GMAIL}/labels")).get("labels", [])
+                 if x["id"].startswith("Label_")}
+    for m in messages:
+        lids = m.pop("label_ids")
+        place = next((name for lid, name in PLACES if lid in lids), "archivé")
+        m["labels"] = [place] + [names[lid] for lid in lids if lid in names]
+    return {"messages": messages, "next_page_token": res.get("nextPageToken", "")}
+
+
+PLACES = [("TRASH", "corbeille"), ("SPAM", "spam"), ("INBOX", "boîte de réception"), ("DRAFT", "brouillon"), ("SENT", "envoyé")]
 
 
 async def gmail_read(user_id: int, mid: str) -> dict:
