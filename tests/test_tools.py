@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import http.server
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,6 +22,27 @@ async def _noop(*a, **k):
 @pytest.fixture
 def ctx(user):
     return ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+
+
+@pytest.fixture
+def served(tmp_path):
+    """Pages de test servies en http://127.0.0.1 : netguard refuse file: à tous les comptes (PR #81)."""
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        extensions_map = {".html": "text/html; charset=utf-8"}
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(tmp_path)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def serve(name: str, html: str) -> str:
+        (tmp_path / name).write_text(html)
+        return f"http://127.0.0.1:{srv.server_port}/{name}"
+
+    yield serve
+    srv.shutdown()
+    srv.server_close()
 
 
 async def test_unknown_tool_and_missing_args(ctx):
@@ -193,9 +217,8 @@ async def test_email_without_account_gives_guidance(ctx):
 
 @pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
                     reason="Chromium absent")
-async def test_browser_fills_a_form(ctx, tmp_path):
-    page = tmp_path / "rdv.html"
-    page.write_text("""<html><head><title>Prise de RDV</title></head><body>
+async def test_browser_fills_a_form(ctx, served):
+    url = served("rdv.html", """<html><head><title>Prise de RDV</title></head><body>
       <div id="didomi-host"><button onclick="this.parentNode.remove()">Tout accepter</button></div>
       <h1>Dr Martin</h1><label for="n">Nom</label><input id="n" required>
       <select id="m"><option>Consultation</option><option>Suivi</option></select>
@@ -207,7 +230,7 @@ async def test_browser_fills_a_form(ctx, tmp_path):
         frames.append(t)
 
     ctx.emit = emit
-    r = await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+    r = await execute(ctx, "browser", {"action": "open", "url": url})
     assert not r.is_error, r.content
     assert "bandeau cookies fermé" in r.content
     lines = r.content.splitlines()
@@ -227,11 +250,11 @@ async def test_browser_fills_a_form(ctx, tmp_path):
 
 @pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
                     reason="Chromium absent")
-async def test_stale_element_number_gives_the_current_page_not_an_error(ctx, tmp_path, caplog):
+async def test_stale_element_number_gives_the_current_page_not_an_error(ctx, served, caplog):
     """La page change après la lecture (chargement, rafraîchissement) : cliquer sur un ancien numéro rend la page à jour."""
-    page = tmp_path / "liste.html"
-    page.write_text("<html><body><h1>Résultats</h1><button>Voir le créneau de 17 h 30</button></body></html>")
-    r = await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+    url = served("liste.html", "<html><body><h1>Résultats</h1><button>Voir le créneau de 17 h 30</button></body></html>")
+    r = await execute(ctx, "browser", {"action": "open", "url": url})
+    assert not r.is_error, r.content
     old = int(next(l for l in r.content.splitlines() if 'bouton "Voir le créneau' in l).split("]")[0][1:])
     await execute(ctx, "browser", {"action": "eval", "js": "document.body.innerHTML = '<h1>Créneaux mis à jour</h1><button>Réserver 18 h</button>'"})
     with caplog.at_level("ERROR", logger="ely.tools"):
@@ -270,10 +293,9 @@ async def test_browser_eval_value_is_saved_as_a_file(ctx):
 
 @pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
                     reason="Chromium absent")
-async def test_browser_eval_with_a_path_writes_the_page_result(ctx, tmp_path):
-    page = tmp_path / "facture.html"
-    page.write_text("<html><body><h1>Facture</h1></body></html>")
-    await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+async def test_browser_eval_with_a_path_writes_the_page_result(ctx, served):
+    r = await execute(ctx, "browser", {"action": "open", "url": served("facture.html", "<html><body><h1>Facture</h1></body></html>")})
+    assert not r.is_error, r.content
     r = await execute(ctx, "browser", {"action": "eval", "js": "() => 'data:application/pdf;base64,' + btoa('%PDF-1.4 facture')",
                                        "text": ".travail/facture-page.pdf"})
     assert not r.is_error and "Enregistré" in r.content, r.content
@@ -297,10 +319,9 @@ def test_browser_eval_accepts_await_outside_a_function():
 
 @pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
                     reason="Chromium absent")
-async def test_browser_eval_runs_top_level_await(ctx, tmp_path):
-    page = tmp_path / "page.html"
-    page.write_text("<html><body><h1>Factures</h1></body></html>")
-    await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+async def test_browser_eval_runs_top_level_await(ctx, served):
+    r = await execute(ctx, "browser", {"action": "open", "url": served("page.html", "<html><body><h1>Factures</h1></body></html>")})
+    assert not r.is_error, r.content
     r = await execute(ctx, "browser", {"action": "eval", "js": "const v = await Promise.resolve(41); return v + 1"})
     assert not r.is_error and "42" in r.content, r.content
     r = await execute(ctx, "browser", {"action": "eval", "js": "await Promise.resolve('ok')"})
@@ -312,10 +333,9 @@ async def test_browser_eval_runs_top_level_await(ctx, tmp_path):
 
 @pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE") and not Path.home().joinpath(".cache/ms-playwright").exists(),
                     reason="Chromium absent")
-async def test_browser_eval_statements_return_last_value(ctx, tmp_path):
-    page = tmp_path / "page.html"
-    page.write_text("<html><body><h1 onclick=\"this.dataset.vu='1'\">Factures</h1></body></html>")
-    await execute(ctx, "browser", {"action": "open", "url": page.as_uri()})
+async def test_browser_eval_statements_return_last_value(ctx, served):
+    r = await execute(ctx, "browser", {"action": "open", "url": served("page.html", "<html><body><h1 onclick=\"this.dataset.vu='1'\">Factures</h1></body></html>")})
+    assert not r.is_error, r.content
     # Tâche 317 : « el.click(); 'selected' » renvoyait None, l'agent ne savait pas si le clic avait eu lieu
     r = await execute(ctx, "browser", {"action": "eval", "js": "document.querySelector('h1').click(); 'selected'"})
     assert not r.is_error and "'selected'" in r.content, r.content
