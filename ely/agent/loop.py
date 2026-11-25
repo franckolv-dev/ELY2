@@ -378,11 +378,12 @@ Règles :
   satisfaite seulement par un appel schedule (update) réussi, jamais par « c'est noté ».
 Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)"}}"""
     deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
+    relay = None
     for attempt in range(2):
         try:
             left = deadline - asyncio.get_running_loop().time()
             raw = await asyncio.wait_for(registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                                           purpose="verify"), max(left, 0.01))
+                                                           purpose="verify", model=relay), max(left, 0.01))
             done, missing = read_verdict(raw)
             missing = missing[:600]
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
@@ -400,6 +401,9 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                 break
             log.info("vérification : %s sans réponse en %d s, relais au modèle suivant", slow, VERIFY_DEADLINE)
             registry.stalled[slow] = time.time() + STALL_PENALTY
+            # Le relais tombait sur le modèle principal, local lui aussi et tout aussi lent sur la même machine : aucun
+            # verdict en 24 h (tâches 429 à 432). Il va au premier modèle distant de la chaîne s'il y en a un.
+            relay = next((r for r in chain if r.partition(":")[0] not in LOCAL), None)
             deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
         except Exception as e:  # réponse tronquée ou illisible : un nouvel essai, puis on ne bloque jamais l'utilisateur
             log.info("vérification impossible (essai %d) : %s", attempt + 1, e)
