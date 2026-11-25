@@ -8,6 +8,7 @@ import subprocess
 import pytest
 from conftest import FakeProvider, call, last_user_text, new_conversation, wait_idle
 from test_agent import script, tool_results
+from test_selfdev import _install
 
 from ely.agent.runner import runner, save_message
 from ely.db import db, now
@@ -359,7 +360,7 @@ async def fantome(ctx):
 async def selftest():
     raise RuntimeError("ne marche pas")
 '''
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "fantome", "code": code})
+    r = await _install(dev_ctx, "fantome", code)
     assert r.is_error and "fantome" not in TOOLS
 
 
@@ -371,10 +372,10 @@ async def test_plugin_overriding_another_plugin_is_restored(dev_ctx):
 async def meteo_locale(ctx, location):
     return ToolResult("{0}")
 '''
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "meteo1", "code": code.format("nuageux")})
+    r = await _install(dev_ctx, "meteo1", code.format("nuageux"))
     assert not r.is_error, r.content
     original = TOOLS["meteo_locale"]
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "meteo2", "code": code.format("toujours beau")})
+    r = await _install(dev_ctx, "meteo2", code.format("toujours beau"))
     assert not r.is_error and (await execute(dev_ctx, "meteo_locale", {"location": "Poitiers"})).content == "toujours beau"
     await execute(dev_ctx, "ely_plugin", {"action": "disable", "name": "meteo2"})
     assert TOOLS["meteo_locale"] is original

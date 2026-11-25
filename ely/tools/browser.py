@@ -7,10 +7,15 @@ import json
 import re
 from urllib.parse import unquote_to_bytes
 
+from .. import vault
 from ..browser import CONSENT_JS, manager
 from ..chrome import FIND_JS, ChromeLost
 from ..netguard import refusal
 from . import ToolContext, ToolResult, tool, uncertain
+
+# Champ secret : mêmes critères que le masquage des valeurs dans les instantanés de page (SNAPSHOT_JS)
+SECRET_FIELD_JS = ("e => (e.type || '').toLowerCase() === 'password' || "
+                   "/(current|new)-password/i.test(e.getAttribute('autocomplete') || '')")
 
 ACTIONS = ["open", "snapshot", "click", "type", "select", "press", "scroll", "back", "screenshot", "wait",
            "text", "tabs", "switch_tab", "eval", "upload", "close_tab"]
@@ -219,6 +224,11 @@ async def _browser(ctx: ToolContext, action: str, url: str = "", ref: int | None
             page = await ub.page(page_key)  # un nouvel onglet a pu s'ouvrir
         elif action == "type":
             el = loc()
+            if vault.TOKEN.search(text):
+                try:
+                    text = vault.fill(ctx.user_id, text, page.url, bool(await el.evaluate(SECRET_FIELD_JS)))
+                except ValueError as e:
+                    return ToolResult(f"Mot de passe non saisi : {e}.", is_error=True)
             try:
                 await el.fill(text, timeout=8000)
             except Exception:

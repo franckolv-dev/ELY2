@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
-from ..config import settings
+from ..config import ROOT, settings
 from ..db import db, now
 
 log = logging.getLogger("ely.tools")
@@ -58,15 +58,21 @@ class ToolContext:
         return settings.user_dir(self.user_id) / "files"
 
     def resolve_path(self, path: str) -> Path:
-        p = Path(path).expanduser()
-        if p.is_absolute():
-            if self.is_admin:
-                return p
-            p = Path(str(p).lstrip("/"))
+        """Chemin dans l'espace de fichiers de la personne. L'administrateur peut aussi viser les dossiers de
+        ELY_ADMIN_PATHS ; jamais le .env d'Ely, ni ses données (base, clé secrète, sauvegardes, autres comptes)."""
         root = self.workspace.resolve()
-        full = (root / p).resolve()
-        if not full.is_relative_to(root):
+        p = Path(path).expanduser()
+        allowed = [root]
+        if p.is_absolute() and self.is_admin:
+            full = p.resolve()
+            allowed += [Path(a).expanduser().resolve() for a in settings.admin_paths]
+        else:
+            full = (root / Path(str(p).lstrip("/"))).resolve()
+        if not any(full.is_relative_to(a) for a in allowed):
             raise ValueError("chemin hors de l'espace de fichiers")
+        data = settings.data_dir.resolve()
+        if full == (ROOT / ".env").resolve() or (full.is_relative_to(data) and not full.is_relative_to(root)):
+            raise ValueError("fichier interne d'Ely, jamais accessible aux outils")
         return full
 
     def rel(self, path: Path) -> str:

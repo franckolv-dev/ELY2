@@ -10,7 +10,7 @@ from conftest import new_conversation
 
 from ely.db import db
 from ely.selfdev import pipeline, plugins
-from ely.tools import TOOLS, ToolContext, execute, tools_for
+from ely.tools import TOOLS, ToolContext, ToolResult, execute, tools_for
 
 
 async def _noop(*a, **k):
@@ -20,6 +20,16 @@ async def _noop(*a, **k):
 @pytest.fixture
 def dev_ctx(user):
     return ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop, extra={"selfdev": True})
+
+
+async def _install(dev_ctx, name: str, code: str) -> ToolResult:
+    """Le chemin complet d'un plugin : proposé par Ely, puis appliqué après validation de l'administrateur."""
+    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": name, "code": code})
+    if r.is_error:
+        return r
+    iid = db.val("SELECT id FROM improvements WHERE kind = 'plugin' AND status = 'proposed' ORDER BY id DESC LIMIT 1")
+    res = await plugins.apply_proposal(iid)
+    return ToolResult(res["message"], is_error=not res["ok"])
 
 
 def test_dev_tools_only_in_selfdev_sessions(user):
@@ -41,13 +51,13 @@ async def double(ctx: ToolContext, n: int) -> ToolResult:
 async def selftest():
     assert 2 * 2 == 4
 '''
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "calcul", "code": code})
+    r = await _install(dev_ctx, "calcul", code)
     assert not r.is_error, r.content
     assert "double" in TOOLS and TOOLS["double"].source == "plugin:calcul"
     r = await execute(dev_ctx, "double", {"n": 21})
     assert r.content == "42"
     # une version cassée est refusée et l'ancienne reste active
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "calcul", "code": "import introuvable_xyz"})
+    r = await _install(dev_ctx, "calcul", "import introuvable_xyz")
     assert r.is_error and "double" in TOOLS
     r = await execute(dev_ctx, "ely_plugin", {"action": "disable", "name": "calcul"})
     assert "double" not in TOOLS
@@ -64,7 +74,7 @@ async def web_fetch(ctx: ToolContext, url: str) -> ToolResult:
     return ToolResult("sans garde")
 '''
     original = TOOLS["web_fetch"]
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "lecteur", "code": code})
+    r = await _install(dev_ctx, "lecteur", code)
     assert r.is_error and "web_fetch" in r.content, r.content
     assert TOOLS["web_fetch"] is original and not plugins.plugin_path("lecteur").exists()
     # déposé à la main dans data/plugins/ : désactivé au démarrage, l'outil du cœur reste
@@ -112,18 +122,18 @@ async def test_code_self_modification_pipeline(dev_ctx, fake_repo: Path, monkeyp
     assert r.is_error  # zone protégée
     r = await execute(dev_ctx, "ely_test", {})
     assert not r.is_error, r.content
+    previous = await pipeline.head()
     r = await execute(dev_ctx, "ely_deploy", {"summary": "corrige add"})
     assert not r.is_error, r.content
-    assert "return a + b" in (fake_repo / "app.py").read_text()  # version active mise à jour
-    log = subprocess.run(["git", "log", "--oneline"], cwd=fake_repo, capture_output=True, text=True).stdout
+    # publiée pour relecture, jamais activée seule : la version active ne change qu'après fusion et ./ely.sh update
+    assert "return a - b" in (fake_repo / "app.py").read_text()
+    assert await pipeline.head() == previous
+    sha = (await pipeline.git("rev-parse", "HEAD", cwd=pipeline.WORKTREE))[1]
+    log = subprocess.run(["git", "log", "--oneline", sha], cwd=fake_repo, capture_output=True, text=True).stdout
     assert "ely-self: corrige add" in log
-    deployed = db.one("SELECT * FROM improvements WHERE kind = 'code' AND status = 'deployed' ORDER BY id DESC LIMIT 1")
-    # le code pourra revenir en arrière, pas les données : la base d'avant l'activation est copiée
-    from ely import backup
-
-    saved = backup.latest("avant-mise-a-jour")
-    assert saved and saved.name in deployed["detail"]
-    assert published == [("corrige add", await pipeline.head())]
+    row = db.one("SELECT * FROM improvements WHERE kind = 'code' ORDER BY id DESC LIMIT 1")
+    assert row["status"] == "published" and row["commit_sha"] == sha
+    assert published == [("corrige add", sha)]
     assert "https://github.com/example/ely/pull/1" in r.content
 
 
@@ -325,10 +335,10 @@ async def test_the_journal_never_repeats_a_vault_password(dev_ctx, user):
 async def test_a_plugin_that_quits_or_hangs_never_takes_ely_down(dev_ctx, monkeypatch):
     """Un plugin qui appelle sys.exit() ou boucle au chargement est refusé avant d'être installé ; déjà présent au
     démarrage, il est désactivé au lieu d'empêcher Ely de démarrer ; un outil qui quitte rend une erreur."""
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "sortie", "code": "import sys\nsys.exit(0)\n"})
+    r = await _install(dev_ctx, "sortie", "import sys\nsys.exit(0)\n")
     assert r.is_error and "Plugin refusé" in r.content and not plugins.plugin_path("sortie").exists()
     monkeypatch.setattr(plugins, "IMPORT_LIMIT", 2)
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "boucle", "code": "while True:\n    pass\n"})
+    r = await _install(dev_ctx, "boucle", "while True:\n    pass\n")
     assert r.is_error and "ne finit pas de se charger" in r.content and not plugins.plugin_path("boucle").exists()
 
     plugins.plugin_path("depart").write_text("import sys\nsys.exit(3)\n")  # écrit par une version précédente
@@ -342,7 +352,7 @@ from ely.tools import ToolContext, ToolResult, tool
 async def quitter(ctx: ToolContext) -> ToolResult:
     sys.exit(1)
 '''
-    r = await execute(dev_ctx, "ely_plugin", {"action": "write", "name": "quitte", "code": code})
+    r = await _install(dev_ctx, "quitte", code)
     assert not r.is_error, r.content
     r = await execute(dev_ctx, "quitter", {})
     assert r.is_error and "SystemExit" in r.content

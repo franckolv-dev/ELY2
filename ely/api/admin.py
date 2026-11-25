@@ -11,7 +11,7 @@ from .. import auth
 from ..config import settings
 from ..db import db, now
 from ..llm import registry
-from ..llm.registry import EFFORT_DEFAULTS, EFFORTS, ROLES, price_of
+from ..llm.registry import EFFORT_DEFAULTS, EFFORTS, ROLES, cost_of
 from ..selfdev import metrics, pipeline, plugins
 
 router = APIRouter()
@@ -156,8 +156,7 @@ def usage(days: float = 30, user=Depends(auth.admin_user)):
                   "ORDER BY input DESC", (time.time() - days * 86400,))
     total = 0.0
     for r in rows:
-        pi, po = price_of(r["model"])
-        r["cost"] = round(((r["input"] or 0) - (r["cached"] or 0) * 0.9) / 1e6 * pi + (r["output"] or 0) / 1e6 * po, 4)
+        r["cost"] = round(cost_of(r["model"], r["input"] or 0, r["output"] or 0, r["cached"] or 0), 4)
         total += r["cost"]
     return {"rows": rows, "total_cost": round(total, 3)}
 
@@ -165,7 +164,7 @@ def usage(days: float = 30, user=Depends(auth.admin_user)):
 # ---------------------------------------------------------------------- auto-amélioration
 @router.get("/api/admin/selfdev")
 def selfdev_state(user=Depends(auth.admin_user)):
-    return {"auto": db.get_setting("selfdev_auto", True), "hour": db.get_setting("selfdev_hour", 4),
+    return {"auto": db.get_setting("selfdev_auto", False), "hour": db.get_setting("selfdev_hour", 4),
             "guidelines": db.get_setting("learned_guidelines", ""), "plugins": plugins.list_plugins(),
             "journal": db.all("SELECT id, kind, title, detail, commit_sha, status, created_at, length(diff) AS diff_size "
                               "FROM improvements ORDER BY id DESC LIMIT 100"),
@@ -235,6 +234,29 @@ async def revert(iid: int, user=Depends(auth.admin_user)):
         pipeline.restart_soon(2)
         return {"ok": True, "message": "Modification annulée, redémarrage…"}
     return {"ok": True, "message": "Modification annulée. Redémarre Ely pour l'appliquer."}
+
+
+class ApplyIn(BaseModel):
+    password: str
+
+
+@router.post("/api/admin/improvements/{iid}/apply")
+async def apply_improvement(iid: int, body: ApplyIn, user=Depends(auth.admin_user)):
+    """Seule porte d'entrée du code proposé par Ely : l'administrateur valide avec son mot de passe, que le modèle
+    ne connaît pas ; une session ouverte ou un clic piloté à sa place ne suffit pas."""
+    stored = db.val("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
+    if not auth.verify_password(body.password, stored or ""):
+        raise HTTPException(403, "Mot de passe incorrect : rien n'est appliqué")
+    imp = db.one("SELECT kind, status, commit_sha FROM improvements WHERE id = ?", (iid,))
+    if imp and imp["kind"] == "code" and imp["status"] == "published" and imp["commit_sha"]:
+        res = await pipeline.apply(iid)
+    elif imp and imp["kind"] == "plugin" and imp["status"] == "proposed":
+        res = await plugins.apply_proposal(iid)
+    else:
+        raise HTTPException(400, "Rien à appliquer : seule une proposition en attente peut l'être")
+    if not res["ok"]:
+        raise HTTPException(400, res["message"])
+    return res
 
 
 # ---------------------------------------------------------------------- extensions MCP

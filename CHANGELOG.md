@@ -12,6 +12,29 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Auto-amélioration en mode proposition (décision du 15/11/2026)
+- **Ely propose, l'administrateur valide, le serveur applique.** Une modification du code (PR) et un plugin sont des
+  propositions, annoncées par une notification. « Appliquer » (Réglages → Auto-amélioration) demande le mot de passe
+  de l'administrateur, que le modèle ne connaît pas.
+- **Exactement ce qui a été relu.** Le code appliqué est le commit proposé, fusionné sans commit de fusion, même si la
+  copie de travail a avancé depuis ; une proposition partie d'une version dépassée, ou qui modifie `ely.sh`, est
+  refusée. Sauvegarde de la base, redémarrage quand plus personne n'a de tâche en cours, contrôle de santé et retour
+  arrière du lanceur comme avant.
+- **Le code d'un plugin proposé ne tourne pas** (seulement lu pour sa syntaxe) avant la validation ; l'ancienne
+  version reste active d'ici là. Les leçons et les compétences, du texte, restent immédiates.
+
+### Sécurité (audit du 15/11/2026, lot 0)
+- **Le modèle ne voit plus aucun mot de passe du coffre.** `credentials get` rend le jeton `[coffre:service]` ; seule
+  l'action `type` du navigateur le remplace, dans un champ de mot de passe d'une page HTTPS du site enregistré. Ailleurs,
+  ou sans adresse enregistrée, la saisie est refusée. Les identifiants sans adresse doivent en recevoir une.
+- **Plus de "carte blanche".** Avant d'envoyer, publier, payer, supprimer, créer un compte ou accepter des conditions,
+  Ely demande confirmation, sauf si la personne a demandé cette action précise.
+- **Aucune modification de code n'est activée sans relecture.** La session nocturne est éteinte par défaut ;
+  `ely_deploy` publie la PR et n'active plus rien : l'administrateur fusionne, puis lance `./ely.sh update`.
+- **L'administrateur n'ouvre plus au modèle le réseau de la maison ni les fichiers du Mac.** Hôtes locaux et dossiers
+  permis seulement par `ELY_ADMIN_INTERNAL_HOSTS` et `ELY_ADMIN_PATHS` (vides par défaut) ; `file:` refusé ; le `.env`
+  et les données d'Ely (base, clé secrète, sauvegardes, fichiers des autres comptes) jamais accessibles aux outils.
+
 ### Corrigé
 - **Modifier une routine se fait vraiment.** « Inutile de m'envoyer la veille chaque jour si le prix n'a pas bougé » :
   un petit modèle répondait « c'est noté » sans toucher à la tâche planifiée. Une telle demande sans aucun outil
@@ -20,6 +43,23 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   contrôleur n'exige plus de preuve déjà apportée ni de nouvel envoi : quatre messages Telegram pour un seul nettoyage
   Gmail, c'est fini.
 - **« Je préfère le tutoiement » est retenu**, comme « je préfère que tu me tutoies » ou « arrête le tutoiement ».
+- **Les routines ne remplissent plus la mémoire.** Après chaque tâche planifiée, le petit modèle local tirait du compte
+  rendu des « faits » (« aucune facture trouvée », « le bulletin de septembre est déjà traité ») et, à chaque passage
+  réussi, une compétence de plus : 69 des 210 souvenirs de Franck, et cinq compétences pour le seul résumé matinal. Le
+  compte rendu d'une routine n'est plus appris ; ce que la personne dit ensuite dans la conversation, si.
+- **Le coût affiché de Claude suit le vrai prix du cache.** La consommation (Réglages) et le rapport de
+  l'auto-amélioration comptaient le cache relu au dixième du prix d'entrée pour tous les modèles. Claude Fable 5.1
+  le facture au quarantième et Claude Opus 5.5 au vingtième : une nuit d'auto-amélioration sur Fable 5.1 s'affichait
+  autour de 5,60 $ pour un coût réel de 3,50 à 3,90 $. Chaque modèle a désormais son prix de relecture du cache ;
+  Claude Fable 5 garde le sien (1 $ le million). Le cache écrit reste compté au prix d'entrée, faute de distinction
+  dans la table `usage` : le coût affiché reste un peu en dessous du coût réel.
+
+### Ajouté
+- **Ménage quotidien de la mémoire.** Une fois par jour, quand Ely n'a travaillé à rien depuis 30 minutes, le modèle
+  d'escalade relit la mémoire de chaque personne qui a changé : doublons fusionnés, comptes rendus et informations
+  périmées retirés, profil remis au propre. Ce qui sort de la mémoire reste 30 jours dans une corbeille
+  (Réglages → Mémoire), d'où un bouton le restaure. Un souvenir enregistré exprès peut être fusionné, jamais supprimé ;
+  un passage qui retirerait plus de la moitié d'une mémoire est refusé ; chaque compte est traité à part.
 
 ## [4.3.0] — 2026-10-30
 
