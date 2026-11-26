@@ -211,6 +211,40 @@ async def test_a_small_model_that_only_thinks_hands_background_calls_to_the_next
     assert calls == ["fast", "agent", "agent"]
 
 
+async def test_complete_never_repeats_the_same_empty_local_model_and_relays_to_remote(fake, monkeypatch):
+    """Quand les modèles locaux de la chaîne fast échouent ou répondent vide, complete() ne réappelle pas
+    le même modèle vide : il relaie au modèle distant déjà configuré (strong) s'il y en a un."""
+    from conftest import FakeProvider
+
+    local = FakeProvider("lmstudio")
+    calls = []
+
+    def local_script(model, system, messages, tools):
+        calls.append(f"lmstudio:{model}")
+        if model == "fast":
+            raise LLMError("Failed to load model", retryable=False, kind="invalid_request")
+        return LLMResponse(text="", stop_reason="length")
+
+    def remote_script(model, system, messages, tools):
+        calls.append(f"fake:{model}")
+        return "Résumé distant."
+
+    local.script = local_script
+    fake.script = remote_script
+    monkeypatch.setattr(registry, "stalled", {})
+    registry.providers["lmstudio"] = local
+    registry.catalog["lmstudio"] = local.models
+    registry.status["lmstudio"] = "ok (2 modèles)"
+    db.set_setting("model_main", "lmstudio:agent")
+    db.set_setting("model_fast", "lmstudio:fast")
+    db.set_setting("model_fallbacks", "lmstudio:agent")
+    db.set_setting("model_strong", "fake:agent")
+
+    assert await registry.complete("Résume", role="fast", purpose="compaction") == "Résumé distant."
+    assert await registry.complete("Résume encore", role="fast", purpose="compaction") == "Résumé distant."
+    assert calls == ["lmstudio:fast", "lmstudio:agent", "fake:agent", "fake:agent"]
+
+
 class _EndlessThinker:
     """Petit modèle local qui réfléchit sans fin, sans jamais écrire de réponse."""
 
