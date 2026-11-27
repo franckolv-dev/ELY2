@@ -1198,3 +1198,83 @@ async def test_two_tasks_ending_together_both_enrich_the_profile(fake, user):
     await asyncio.gather(*(learn_from_run(user, cid, run) for cid, run in runs))
     profile = store.get_profile(user["id"])
     assert "Prénom : Franck" in profile and "Ville : Poitiers" in profile, profile
+
+
+async def test_action_log_strips_external_wrapper_and_keeps_email_body(fake, user):
+    """Tâche 441 : action_log coupait email_read à 350 car. AVEC l'en-tête externe (~90 car.) et les en-têtes mail,
+    masquant « Periode 202610 » au contrôleur (trois refus en boucle)."""
+    from ely.agent import loop
+    from ely.tools import EXTERNAL_END, EXTERNAL_START
+
+    body = (
+        "De : Digiposte <ne-pas-repondre@digiposte.fr>\n"
+        "À : franck.olv@gmail.com\n"
+        "Date : Fri, 30 Oct 2026 11:39:11 +0000\n"
+        "Objet : Digiposte : un nouveau document a été déposé dans votre coffre par DATASOLUTION\n\n"
+        "Visualisez votre document directement dans votre espace\n\n"
+        "Bonjour Franck,\n"
+        "DATASOLUTION vous a mis à disposition un nouveau document : Periode 202610 - Matricule 00000617."
+    )
+    wrapped = f"{EXTERNAL_START.format(name='email_read')}\n{body}\n{EXTERNAL_END}"
+    history = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "email_read", "arguments": {"id": "1a18d3341ab55de8"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "email_read", "content": wrapped},
+    ]
+    log_text = loop.action_log(history)
+    assert "Periode 202610 - Matricule 00000617" in log_text
+    assert "⟦contenu externe" not in log_text and "⟦fin du contenu externe⟧" not in log_text
+
+
+async def test_verify_receives_known_memories_from_dynamic_prompt(fake, user):
+    """Tâche 441 : le contrôleur reçoit les souvenirs déjà injectés dans le contexte de l'agent afin de ne pas exiger
+    de revérifier un document déjà marqué traité."""
+    from ely.agent import loop
+    from ely.memory import store
+
+    assert loop.memories_section("# Personne\nFranck\n\n# Souvenirs pertinents\n- Fait A\n- Fait B\n\n# Connexions\nGoogle") == "- Fait A\n- Fait B"
+    assert loop.memories_section("# Personne\nFranck") == ""
+
+    await store.add_memory(user["id"], "Notification Digiposte id Gmail 1a18d3341ab55de8 période 202610 déjà archivée dans Drive BulletinsPaie/2026/10.", "fait")
+    verify_prompts = []
+
+    def fn(model, system, messages, tools):
+        text = last_user_text(messages)
+        if "contrôleur qualité" in text:
+            verify_prompts.append(text)
+            return '{"done": true, "missing": ""}'
+        if not tool_results(messages):
+            return call("remember", fact="vérification du jour")
+        return "Aucun nouveau mail Digiposte pertinent ; 1a18d3341ab55de8 (202610) est déjà archivé."
+
+    fake.script = fn
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "[Tâche planifiée #5] Surveiller les nouveaux mails Digiposte DATASOLUTION ; sans nouveau mail, terminer immédiatement.", kind="scheduled")
+    await wait_idle(cid)
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    assert verify_prompts and "1a18d3341ab55de8" in verify_prompts[0] and "SOUVENIRS CONNUS DE L'AGENT" in verify_prompts[0]
+
+
+async def test_verify_prompt_forbids_schedule_demand_on_scheduled_runs(fake, user):
+    """Tâches 439 & 440 : une exécution [Tâche planifiée #N] ne doit jamais exiger un appel schedule ; sur un blocage
+    d'authentification tiers, le contrôleur ne doit pas relancer pour exiger ask_user."""
+    from ely.agent import loop
+
+    prompts = []
+
+    def fn(model, system, messages, tools):
+        prompts.append(last_user_text(messages))
+        return '{"done": true, "missing": ""}'
+
+    fake.script = fn
+    history = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "notify", "arguments": {"message": "Résumé"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "notify", "content": "Telegram : 1/1 partie(s) confirmée(s)"},
+    ]
+    await loop.verify("[Tâche planifiée #1] Chaque jour à 09h00, envoyer le résumé matinal via notify", history, "Envoyé.", user["id"])
+    assert "ne JAMAIS exiger d'appeler l'outil schedule" in prompts[-1]
+    assert "Modifier une routine" not in prompts[-1]
+    assert "exiger ask_user" in prompts[-1]
+
+    await loop.verify("Modifie ma routine matinale pour qu'elle passe à 8h30", history, "Modifiée.", user["id"])
+    assert "Modifier une routine" in prompts[-1]
+    assert "ne JAMAIS exiger d'appeler l'outil schedule" not in prompts[-1]
