@@ -37,7 +37,7 @@ install() {
   fi
   if [ ! -f .env ]; then
     cp .env.example .env
-    echo "→ fichier .env créé : ajoutez vos clés d'API (ou lancez simplement LM Studio)."
+    echo "→ fichier .env créé : le modèle se choisit ensuite dans le navigateur, au premier lancement."
   fi
   sha1sum pyproject.toml 2>/dev/null | cut -d' ' -f1 > .venv/.deps || shasum pyproject.toml | cut -d' ' -f1 > .venv/.deps
   echo "✓ installation terminée"
