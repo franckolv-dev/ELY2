@@ -14,16 +14,15 @@ from pathlib import Path
 from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV_FILE = ROOT / ".env"
 _BOOT_ENV = set(os.environ)  # variables fixées hors .env : elles gardent la priorité
-load_dotenv(ENV_FILE)
-_FROM_FILE = set(dotenv_values(ENV_FILE)) - _BOOT_ENV  # venues du .env : oubliées quand il les retire
+load_dotenv(ROOT / ".env")
+_FROM_FILE = set(dotenv_values(ROOT / ".env")) - _BOOT_ENV  # venues du .env : oubliées quand il les retire
 
 
 def _env_stamp() -> tuple[int, int] | None:
     """Date et taille du .env : changent dès qu'il est enregistré."""
     try:
-        st = ENV_FILE.stat()
+        st = (ROOT / ".env").stat()
     except OSError:
         return None
     return st.st_mtime_ns, st.st_size
@@ -184,7 +183,7 @@ def reload_env() -> None:
     les réglages en place."""
     global _FROM_FILE, _STAMP
     _STAMP = _env_stamp()
-    values = {k: v for k, v in dotenv_values(ENV_FILE).items() if k not in _BOOT_ENV and v is not None}
+    values = {k: v for k, v in dotenv_values(ROOT / ".env").items() if k not in _BOOT_ENV and v is not None}
     for key in _FROM_FILE - set(values):  # retirée ou commentée : Ely ne s'en sert plus
         os.environ.pop(key, None)
     os.environ.update(values)
@@ -204,9 +203,10 @@ def reload_if_changed() -> None:
 def set_env_var(name: str, value: str) -> None:
     """Écrit NAME=value dans le .env (dernière ligne NAME= remplacée, sinon ajoutée), sans toucher au reste, puis le
     relit. Fichier créé lisible par son seul propriétaire."""
+    path = ROOT / ".env"
     try:
-        text = ENV_FILE.read_text()
-        mode = ENV_FILE.stat().st_mode & 0o777
+        text = path.read_text()
+        mode = path.stat().st_mode & 0o777
     except FileNotFoundError:
         text, mode = "", 0o600
     lines = text.splitlines(keepends=True)
@@ -216,8 +216,9 @@ def set_env_var(name: str, value: str) -> None:
         lines.append(("\n" if text and not text.endswith("\n") else "") + f"{name}={value}\n")
     else:
         lines[hit] = f"{pattern.match(lines[hit]).group(1) or ''}{name}={value}\n"
-    tmp = ENV_FILE.parent / ".env.tmp"
-    tmp.write_text("".join(lines))
+    tmp = ROOT / ".env.tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # jamais lisible par d'autres
+        f.write("".join(lines))
     tmp.chmod(mode)
-    os.replace(tmp, ENV_FILE)
+    os.replace(tmp, path)
     reload_env()

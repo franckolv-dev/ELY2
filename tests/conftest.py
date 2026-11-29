@@ -112,7 +112,8 @@ def setup_env(tmp_path, monkeypatch):
     from ely.llm.registry import ROLES
 
     path = tmp_path / ".env"
-    monkeypatch.setattr(config, "ENV_FILE", path)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "_STAMP", config._STAMP)  # sinon le vrai .env passerait pour modifié et serait relu
     monkeypatch.setattr(config, "_BOOT_ENV", config._BOOT_ENV - {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     chatgpt_provider.disconnect()
@@ -127,6 +128,51 @@ def setup_env(tmp_path, monkeypatch):
     config._FROM_FILE = set()
     config.settings.__init__()
     registry.build_providers()
+
+
+@pytest.fixture
+async def fake_vendor(monkeypatch):
+    """Faux fournisseurs de modèles : un compatible OpenAI (/openai/v1, clé « good-key ») et Anthropic (/anthropic,
+    qui refuse toute clé). state["quota"] = True : le compte n'a plus de crédit."""
+    import socket
+    from types import SimpleNamespace
+
+    import uvicorn
+    from fastapi import FastAPI, Header
+    from fastapi.responses import JSONResponse, Response
+
+    app, state = FastAPI(), {"good": "good-key", "quota": False}
+
+    @app.get("/openai/v1/models")
+    def models(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "Incorrect API key provided"}}, 401)
+        return {"data": [{"id": "gpt-5"}]}
+
+    @app.post("/openai/v1/chat/completions")
+    def completions():
+        if state["quota"]:
+            return JSONResponse({"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}, 429)
+        return Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', media_type="text/event-stream")
+
+    @app.get("/anthropic/v1/models")
+    def anthropic_models():
+        return JSONResponse({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}, 401)
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="off", log_level="error"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    url = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("OPENAI_BASE_URL", f"{url}/openai/v1")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"{url}/anthropic")
+    yield SimpleNamespace(url=url, state=state)
+    server.should_exit = True
+    await task
 
 
 @pytest.fixture
