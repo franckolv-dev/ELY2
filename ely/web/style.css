@@ -577,3 +577,22 @@ details[open] summary { margin-bottom: 10px; }
   .toasts { bottom: calc(110px + env(safe-area-inset-bottom)); }
   .banner { margin: 12px 12px 0; }
 }
+
+/* assistant de premier lancement */
+.onboarding { max-width: 720px; margin: 0 auto; padding: 8vh 24px 32px; display: flex; flex-direction: column; gap: 14px; }
+.onboarding h1 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: 34px; line-height: 1.25; color: var(--head); }
+.onboarding .sub { margin: 0 0 6px; color: var(--muted); font-size: 15px; }
+.onb-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.onb-card h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.onb-card .desc { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.onb-card ol.desc { padding-left: 20px; }
+.onb-later { display: flex; justify-content: flex-end; }
+.onb-error, .key-error { margin: 0; font-size: 13px; color: var(--err); overflow-wrap: anywhere; }
+.key-form { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.key-form .row { width: 100%; }
+.key-form .input.grow { flex: 1; min-width: 180px; }
+.key-form select.input { width: auto; flex: none; max-width: 100%; }
+@media (max-width: 640px) {
+  .onboarding { padding: 4vh 16px 24px; }
+  .onboarding h1 { font-size: 26px; }
+}

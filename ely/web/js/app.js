@@ -4,20 +4,14 @@ import { ApiError, connectEvents, del, get, patch, post } from "/static/js/api.j
 import { Composer, LiveBrowser, Thread } from "/static/js/chat.js";
 import { LANGS, getLang, setLang, t } from "/static/js/i18n.js";
 import { ExtensionDialog, InstallDialog, isStandalone, onPhone } from "/static/js/install.js";
+import { Onboarding } from "/static/js/onboarding.js";
 import { Settings } from "/static/js/settings.js";
-import { Icon, Logo, applyTheme, isMac, isMobile, onToast, prefersDark, storedTheme, toast } from "/static/js/util.js";
+import { Icon, Logo, PROVIDERS, applyTheme, isMac, isMobile, onToast, prefersDark, storedTheme, toast } from "/static/js/util.js";
 import { loadRecordedVoices, speak, stopSpeaking } from "/static/js/voice.js";
 
 applyTheme(storedTheme(), false);
 const KBD_SEARCH = isMac ? "⌘K" : "Ctrl K";
 const params = new URLSearchParams(location.search);
-
-// noms lisibles des fournisseurs de modèles
-const PROVIDERS = {
-  chatgpt: "ChatGPT", anthropic: "Claude", openai: "OpenAI", gemini: "Gemini", mistral: "Mistral", deepseek: "DeepSeek",
-  openrouter: "OpenRouter", groq: "Groq", xai: "Grok", moonshot: "Kimi", qwen: "Qwen", zhipu: "GLM", cerebras: "Cerebras",
-  together: "Together", lmstudio: "LM Studio", ollama: "Ollama", custom: "Perso",
-};
 
 export function modelLabel(ref, full = false) {
   const [prov, ...rest] = (ref || "").split(":");
@@ -234,6 +228,8 @@ function App() {
   const [dialog, setDialog] = useState(null);
   const [pushBanner, setPushBanner] = useState(false);
   const [noModel, setNoModel] = useState(false);
+  const [onboarding, setOnboarding] = useState(false);
+  const onboardingLater = useRef(false); // « Plus tard » : plus d'assistant jusqu'au prochain chargement de la page
   const [mainRef, setMainRef] = useState("");
   const [theme, setTheme] = useState(storedTheme());
   const [lang, setLangState] = useState(getLang());
@@ -260,8 +256,12 @@ function App() {
   }, []);
 
   // modèles du menu de conversation : relus à la fermeture des réglages (clé ajoutée, modèle principal changé…)
+  // sans modèle principal, l'administrateur voit l'assistant tant qu'aucun modèle n'a jamais répondu ; ensuite, le bandeau
   const loadModels = () => get("/api/models").then((d) => {
-    setModels(d.models.filter((m) => m.reachable)); setMainRef(d.roles.main?.effective || ""); setNoModel(!d.roles.main?.effective);
+    const main = d.roles.main?.effective || "";
+    setModels(d.models.filter((m) => m.reachable)); setMainRef(main); setNoModel(!main);
+    if (main) setOnboarding(false);
+    else if (me?.role === "admin" && !onboardingLater.current) get("/api/admin/setup").then((s) => setOnboarding(!s.done)).catch(() => {});
   }).catch(() => {});
 
   // après connexion
@@ -511,10 +511,12 @@ function App() {
             ${pushBanner ? html`<div class="banner"><span class="grow">${t("push.banner")}</span>
               <button class="btn small primary" onClick=${async () => { await window.elyEnablePush(); setPushBanner(false); }}>${t("push.enable")}</button>
               <button class="icon-btn" title=${t("push.later")} onClick=${() => { localStorage.setItem("ely-push-dismissed", "1"); setPushBanner(false); }}><${Icon} name="close" size=${14} /></button></div>` : null}
-            ${noModel ? html`<div class="banner warn"><span class="tag">${t("noModel.tag")}</span>
-              <span class="grow">${t("noModel.text")}</span>
-              ${me.role === "admin" ? html`<button class="btn small" onClick=${() => setSettingsTab("modeles")}>${t("noModel.button")}</button>` : null}</div>` : null}
-            ${!cur ? html`<div class="welcome">
+            ${noModel && !(onboarding && !cur) ? html`<div class="banner warn"><span class="tag">${t("noModel.tag")}</span>
+              <span class="grow">${me.role === "admin" ? t("noModel.textAdmin") : t("noModel.textUser")}</span>
+              ${me.role === "admin" ? html`<button class="btn small" onClick=${() => { onboardingLater.current = false; pick(null); setOnboarding(true); }}>${t("noModel.button")}</button>` : null}</div>` : null}
+            ${!cur && onboarding ? html`<${Onboarding} me=${me} onReady=${() => { setOnboarding(false); loadModels(); }}
+                onLater=${() => { onboardingLater.current = true; setOnboarding(false); }} />`
+              : !cur ? html`<div class="welcome">
                 <div class="eyebrow">Exactly like you</div>
                 <h1>${t("welcome.h1")}<br />${t("welcome.h2")}</h1>
                 <p class="sub">${t("welcome.sub")}</p>
