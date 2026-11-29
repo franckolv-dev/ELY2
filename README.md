@@ -65,26 +65,58 @@ All the details in the [changelog](CHANGELOG.md) (in French).
 
 ## Getting started
 
+### On a Mac, in one line
+
+1. Open **Terminal**: `Cmd` + `Space`, type "Terminal", then `Return`.
+2. Paste this line, then `Return`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/franckolv-dev/ELY2/main/install.sh | bash
+```
+
+3. Your browser opens **http://localhost:8000**: create your account (the first one becomes the administrator), then
+   choose the model Ely will think with: LM Studio, ChatGPT subscription or API key. A key is checked with the provider
+   before it is saved, and Ely tries the model before saying it is ready: no need to open the `.env` file.
+
+The installer ([`install.sh`](install.sh), read it first if you like) downloads Ely into `~/Ely`, installs what it needs
+(Python, dependencies, the agent's browser), makes it start with your session and opens it in your browser. Allow a few
+minutes, more if macOS first installs its developer tools. It never asks for your password. If another Ely installation
+already starts with your session, it stops without touching anything and explains how to update or remove it; if port
+8000 is used by another program, it picks another one and shows it.
+
+**Updating Ely**: run the same line again, or `~/Ely/ely.sh update`. Prefer them to `git pull`: Ely sometimes changes
+its own code (self-improvement), and `git pull` then refuses to reconcile the two histories; `update` keeps both its
+improvements and yours, then restarts the service. The running version is shown at startup and in the account menu.
+
+### What you still do by hand
+
+- **Apple's developer tools**, if git is missing on the Mac: one macOS window to confirm ("Install"), while the
+  installer waits.
+- **The Chrome extension**, in developer mode until it is on the Chrome Web Store: three steps, see
+  [Ely's browser](#elys-browser-your-chrome).
+- **Gmail, Google Calendar, Contacts**: a Google OAuth client for each installation (`GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` in `.env`), see [Connections](#connections).
+- **Your phone**: an HTTPS address, most simply with Tailscale, see [From your Android phone](#from-your-android-phone).
+- **The ChatGPT subscription**: `codex login` on the Mac before importing; the assistant shows both commands.
+
+### Manual installation (Linux, WSL2, developers)
+
 ```bash
 git clone https://github.com/franckolv-dev/ELY2.git
 cd ELY2
 ./ely.sh            # installs everything on first run (Python, dependencies, Chromium), then starts
 ```
 
-1. Open the generated `.env` file and add **at least one API key** (for example `ANTHROPIC_API_KEY`), or simply start LM Studio.
-   Later, after any change to `.env`, Settings → Models → "Refresh models" is enough: no restart needed.
-2. Run `./ely.sh` again and open **http://localhost:8000**: the first account created becomes the administrator.
-3. To start Ely automatically with your session: `./ely.sh service` (launchd on the Mac, systemd on Linux and WSL).
-
-**Updating Ely**: `./ely.sh update`, then restart Ely (the service restarts on its own). Prefer it to `git pull`:
-Ely sometimes changes its own code (self-improvement), and `git pull` then refuses to reconcile the two histories;
-`update` keeps both its improvements and yours. The running version is shown at startup and in the account menu.
+Open **http://localhost:8000**: the first account created becomes the administrator, and the assistant has you choose
+the model. Keys can also be written in `.env`; after any change, Settings > Models > "Refresh models" is enough, no
+restart needed. To start Ely automatically with your session: `./ely.sh service` (launchd on the Mac, systemd on Linux
+and WSL). The one-line installer also works on Linux and WSL2, if git is installed.
 
 Other commands: `./ely.sh install` (dependencies), `./ely.sh test` (tests), `./ely.sh unservice`.
 
 **"Port 8000 is already in use"**: another program holds it, often the old Docker-based Ely
 (`docker compose down` in its folder) or an instance of Ely already running as a service. Ely shows which program it is;
-you can also simply pick another port with `ELY_PORT=8001` in `.env`.
+you can also simply pick another port with `ELY_PORT=8001` in `.env`. The one-line installer picks a free port by itself.
 
 ### Linux
 

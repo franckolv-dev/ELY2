@@ -12,6 +12,18 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Installation en quelques minutes, sans ouvrir le code
+- **Une ligne dans Terminal** (`curl -fsSL .../install.sh | bash`) télécharge Ely dans `~/Ely`, l'installe, la fait
+  démarrer avec la session et l'ouvre dans le navigateur ; relancée, elle met Ely à jour. Sur un Mac neuf, elle fait
+  installer les outils de développement d'Apple et attend. Elle ne demande jamais de mot de passe, ne touche ni à un
+  dossier qui n'est pas Ely ni au service d'une autre installation, et choisit un autre port si 8000 est pris.
+- **Assistant de premier lancement** : l'administrateur choisit le modèle dans le navigateur (LM Studio, abonnement
+  ChatGPT ou clé d'API), sans éditer `.env`. Une clé est vérifiée auprès du fournisseur avant d'être écrite, ne se saisit
+  que sur la machine d'Ely, et n'est jamais renvoyée au navigateur ; « Ely est prête » ne s'affiche qu'après une vraie
+  réponse du modèle (une clé sans crédit est signalée). Ensuite, une panne n'affiche que le bandeau, qui rouvre
+  l'assistant.
+- **Réglages > Modèles** : même formulaire pour ajouter une clé plus tard.
+
 ### Auto-amélioration en mode proposition (décision du 15/11/2026)
 - **Ely propose, l'administrateur valide, le serveur applique.** Une modification du code (PR) et un plugin sont des
   propositions, annoncées par une notification. « Appliquer » (Réglages → Auto-amélioration) demande le mot de passe
