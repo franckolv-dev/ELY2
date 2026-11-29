@@ -264,6 +264,17 @@ class Registry:
                 uniq.append(r)
         return uniq
 
+    def remote_relay(self, role: str) -> str | None:
+        """Premier modèle distant déjà choisi (chaîne du rôle, sinon strong/main) pour relayer des locaux bloqués."""
+        candidates: list[str] = []
+        for ref in [*self.chain(role), self.resolve("strong"), self.resolve("main")]:
+            if ref and ref.partition(":")[0] not in LOCAL and ref not in candidates:
+                candidates.append(ref)
+        if not candidates:
+            return None
+        now_t = time.time()
+        return next((r for r in candidates if self.stalled.get(r, 0) <= now_t), candidates[0])
+
     def provider_for(self, ref: str):
         prov, _, model = ref.partition(":")
         if prov not in self.providers:
@@ -341,14 +352,28 @@ class Registry:
 
     async def complete(self, prompt: str, *, role: str = "fast", system: str = "", max_tokens: int = 4000,
                        user_id: int | None = None, purpose: str = "background", model: str | None = None) -> str:
-        args = dict(role=role, model=model, system=[system] if system else [], max_tokens=max_tokens,
+        chosen = model
+        if not chosen:
+            chain = self.chain(role)
+            now_t = time.time()
+            # Si tous les modèles locaux de la chaîne viennent d'échouer ou de répondre vide,
+            # relayer directement au modèle distant déjà configuré au lieu de les retenter en boucle.
+            if chain and all(r.partition(":")[0] in LOCAL and self.stalled.get(r, 0) > now_t for r in chain):
+                chosen = self.remote_relay(role)
+        args = dict(role=role, model=chosen, system=[system] if system else [], max_tokens=max_tokens,
                     messages=[{"role": "user", "content": prompt}], effort="low", user_id=user_id, purpose=purpose)
         resp = await self.chat(**args)
-        if not resp.text and len(self.chain(role)) > 1:
-            # petit modèle local qui épuise son budget à réfléchir sans rien écrire : un autre de la chaîne répond,
+        if not resp.text:
+            # petit modèle local qui épuise son budget à réfléchir sans rien écrire : un autre modèle disponible répond,
             # et il passe en fin de chaîne pour ne pas refaire attendre chaque compaction ou vérification suivante
-            self.stalled[resp.model] = time.time() + STALL_PENALTY
-            resp = await self.chat(**args)
+            now_t = time.time()
+            self.stalled[resp.model] = now_t + STALL_PENALTY
+            chain = self.chain(role, chosen)
+            fallback = next((r for r in chain if r != resp.model and self.stalled.get(r, 0) <= now_t), None)
+            if not fallback and resp.model.partition(":")[0] in LOCAL:
+                fallback = self.remote_relay(role)
+            if fallback and fallback != resp.model:
+                resp = await self.chat(**{**args, "model": fallback})
         return resp.text
 
     async def embed(self, texts: list[str]) -> tuple[str, list[list[float]]] | None:

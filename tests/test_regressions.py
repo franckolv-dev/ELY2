@@ -213,6 +213,95 @@ async def test_a_slow_local_verifier_skips_the_slow_local_main_model(fake, user,
     assert verifiers == ["lmstudio:fast", "fake:agent"]
 
 
+async def test_slow_local_verifier_uses_configured_remote_strong_even_with_local_fallbacks(fake, user, monkeypatch):
+    """Tâches 434 à 437 : model_fallbacks pointait vers un seul modèle local (qwen3.5-9b) tandis que model_fast
+    échouait à charger et model_strong (distant) était configuré. La chaîne de fast n'avait aucun modèle distant,
+    donc toutes les tâches finissaient « sans confirmation ». Le relais joint le modèle distant déjà configuré,
+    et les vérifications suivantes ne réattendent plus les modèles locaux pénalisés."""
+    from ely.agent import loop
+    from ely.llm import registry
+    from ely.llm.base import ModelInfo
+
+    local = FakeProvider("lmstudio")
+    local.models.append(ModelInfo("lmstudio", "fallback", "Fallback", context=64000))
+    verifiers = []
+
+    async def broken_or_slow(model, system, messages, tools):
+        if "contrôleur qualité" in last_user_text(messages):
+            verifiers.append(f"lmstudio:{model}")
+            if model == "fast":
+                raise LLMError("Failed to load model", retryable=False, kind="invalid_request")
+            await asyncio.sleep(30)
+            return '{"done": true, "missing": ""}'
+        return "Système opérationnel."
+
+    def remote(model, system, messages, tools):
+        if "contrôleur qualité" in last_user_text(messages):
+            verifiers.append(f"fake:{model}")
+        return '{"done": true, "missing": ""}'
+
+    local.script = broken_or_slow
+    registry.providers["lmstudio"] = local
+    registry.catalog["lmstudio"] = local.models
+    registry.status["lmstudio"] = "ok (3 modèles)"
+    db.set_setting("model_main", "lmstudio:agent")
+    db.set_setting("model_fast", "lmstudio:fast")
+    db.set_setting("model_fallbacks", "lmstudio:fallback")
+    db.set_setting("model_strong", "fake:agent")
+    monkeypatch.setattr(loop, "VERIFY_DEADLINE", 0.3)
+    fake.script = remote
+    for _ in range(2):
+        cid = new_conversation(user)
+        res = await runner.submit(user, cid, "Essai")
+        await wait_idle(cid, timeout=5)
+        assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    assert verifiers == ["lmstudio:fast", "lmstudio:fallback", "fake:agent", "fake:agent"]
+
+
+async def test_failed_compaction_does_not_retry_at_every_step(fake, user, monkeypatch):
+    """Tâches 436 et 438 : quand le résumeur renvoyait vide, compact() retentait à chaque tour de boucle,
+    perdant 2 à 4 minutes par étape. Après un échec, compact() attend avant de réessayer (sauf force=True)."""
+    from ely.agent.loop import AgentLoop
+    from ely.config import settings
+    from ely.llm import registry
+
+    calls = []
+    local = FakeProvider("lmstudio")
+
+    def empty_summary(model, system, messages, tools):
+        calls.append(model)
+        return LLMResponse(text="", stop_reason="length")
+
+    local.script = empty_summary
+    monkeypatch.setattr(settings, "context_soft_limit", 1000)
+    monkeypatch.setattr(registry, "stalled", {})
+    registry.providers = {"lmstudio": local}
+    registry.catalog = {"lmstudio": local.models}
+    registry.status = {"lmstudio": "ok (2 modèles)"}
+    db.set_setting("model_main", "lmstudio:agent")
+    db.set_setting("model_fast", "lmstudio:fast")
+    db.set_setting("model_fallbacks", "lmstudio:agent")
+    db.set_setting("model_strong", "auto")
+    cid = new_conversation(user)
+    run_id = db.insert("runs", conversation_id=cid, user_id=user["id"], status="running", objective="x", state="{}",
+                       created_at=now(), updated_at=now())
+    loop = AgentLoop(runner, runner.state(cid, user["id"]), run_id, user)
+    history = [
+        {"role": "user", "content": "a" * 3_000},
+        {"role": "assistant", "content": "b" * 3_000},
+        {"role": "user", "content": "c" * 3_000},
+        {"role": "assistant", "content": "d" * 3_000},
+        {"role": "user", "content": "suite"},
+    ]
+    await loop.compact(history)
+    assert len(calls) == 2  # fast puis agent, jamais de rebouclage sur le même modèle vide
+    await loop.compact(history)
+    await loop.compact(history)
+    assert len(calls) == 2  # pas de nouvelle tentative aux tours suivants
+    await loop.compact(history, force=True)
+    assert len(calls) > 2  # un vrai débordement de contexte (force=True) réessaie quand même
+
+
 async def test_mac_stays_awake_only_while_a_task_works(fake, user, monkeypatch):
     """Tâche 351 : le Mac s'est mis en veille en plein résumé matinal, figé de 9 h 04 à 11 h 16. Une tâche qui
     travaille retient la veille ; une question en attente de réponse et la fin de la tâche la libèrent."""

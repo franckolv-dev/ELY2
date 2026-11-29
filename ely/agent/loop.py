@@ -393,17 +393,23 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
         except TimeoutError:
             # qwen3.5-9b local (rôle fast) réfléchissait au-delà du délai à chaque vérification : aucun verdict en trois
             # jours, 15 tâches sur 20 « sans confirmation » (tâches 400 à 403). Le modèle local trop lent passe en fin
-            # de chaîne et le suivant rend le verdict, avec son propre délai.
+            # de chaîne et le relais rend le verdict, avec son propre délai.
             chain = registry.chain("fast")
-            slow = next((r for r in chain if registry.stalled.get(r, 0) <= time.time()), "")
-            if attempt or len(chain) < 2 or slow.partition(":")[0] not in LOCAL:
+            now_t = time.time()
+            slow = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
+            if attempt or slow.partition(":")[0] not in LOCAL:
                 log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
                 break
-            log.info("vérification : %s sans réponse en %d s, relais au modèle suivant", slow, VERIFY_DEADLINE)
-            registry.stalled[slow] = time.time() + STALL_PENALTY
-            # Le relais tombait sur le modèle principal, local lui aussi et tout aussi lent sur la même machine : aucun
-            # verdict en 24 h (tâches 429 à 432). Il va au premier modèle distant de la chaîne s'il y en a un.
-            relay = next((r for r in chain if r.partition(":")[0] not in LOCAL), None)
+            registry.stalled[slow] = now_t + STALL_PENALTY
+            # Si model_fallbacks est réglé sur un modèle local, chain("fast") n'a aucun modèle distant : on relaie alors
+            # vers le modèle distant déjà choisi (strong/main), sinon vers un autre modèle non pénalisé.
+            relay = registry.remote_relay("fast")
+            if not relay:
+                relay = next((r for r in chain if r != slow and registry.stalled.get(r, 0) <= now_t), None)
+            if not relay:
+                log.info("vérification abandonnée : aucun autre modèle disponible après %s", slow)
+                break
+            log.info("vérification : %s sans réponse en %d s, relais vers %s", slow, VERIFY_DEADLINE, relay)
             deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
         except Exception as e:  # réponse tronquée ou illisible : un nouvel essai, puis on ne bloque jamais l'utilisateur
             log.info("vérification impossible (essai %d) : %s", attempt + 1, e)
@@ -463,6 +469,7 @@ class AgentLoop:
         self.ask_lock = asyncio.Lock()
         self.repeats: dict[str, tuple[int, float]] = {}  # signature d'appel → (nombre, dernier appel)
         self.tool_ctx: ToolContext | None = None
+        self.compact_retry_after: float = 0.0
 
     async def emit(self, type_: str, data: dict | None = None) -> None:
         await self.runner.emit(self.st, type_, data)
@@ -628,6 +635,8 @@ class AgentLoop:
         elide(history)
         if not force and estimate_tokens(history) < limit * 0.8:
             return
+        if not force and time.monotonic() < self.compact_retry_after:
+            return
         # couper à une frontière propre (jamais sur un résultat d'outil)
         target = int(limit * 0.35)
         cut, acc = len(history), 0
@@ -650,7 +659,9 @@ class AgentLoop:
                 raise ValueError("résumé vide : historique conservé")
         except Exception as e:
             log.warning("résumé impossible : %s", e)
+            self.compact_retry_after = time.monotonic() + STALL_PENALTY
             return
+        self.compact_retry_after = 0.0
         upto = max((m.get("_id") or 0) for m in history[:cut])
         db.update("conversations", "id = ?", (self.conv_id,), summary=summary, summary_upto=upto)
         history[:cut] = [{"role": "user", "content": f"[Résumé de la conversation jusqu'ici]\n{summary}", "_id": upto}]
