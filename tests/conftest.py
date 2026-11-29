@@ -104,6 +104,32 @@ def fake():
 
 
 @pytest.fixture
+def setup_env(tmp_path, monkeypatch):
+    """.env temporaire (absent au départ) et registre vide : rien de la machine ni des autres tests."""
+    from ely import config
+    from ely.db import db
+    from ely.llm import chatgpt_provider, registry
+    from ely.llm.registry import ROLES
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(config, "ENV_FILE", path)
+    monkeypatch.setattr(config, "_BOOT_ENV", config._BOOT_ENV - {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    chatgpt_provider.disconnect()
+    for role in (*ROLES, "fallbacks"):
+        db.set_setting(f"model_{role}", "auto")
+    db.run("DELETE FROM usage")
+    registry.build_providers()
+    registry.catalog, registry.status, registry.refreshed_at, registry.stalled = {}, {}, 0, {}
+    yield path
+    for k in config._FROM_FILE:
+        os.environ.pop(k, None)
+    config._FROM_FILE = set()
+    config.settings.__init__()
+    registry.build_providers()
+
+
+@pytest.fixture
 def user():
     from ely import auth
     from ely.db import db

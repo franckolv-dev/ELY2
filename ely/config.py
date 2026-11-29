@@ -6,6 +6,7 @@ configurer d'autre qu'une clé de modèle (ou LM Studio).
 from __future__ import annotations
 
 import os
+import re
 import secrets
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -13,15 +14,16 @@ from pathlib import Path
 from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
+ENV_FILE = ROOT / ".env"
 _BOOT_ENV = set(os.environ)  # variables fixées hors .env : elles gardent la priorité
-load_dotenv(ROOT / ".env")
-_FROM_FILE = set(dotenv_values(ROOT / ".env")) - _BOOT_ENV  # venues du .env : oubliées quand il les retire
+load_dotenv(ENV_FILE)
+_FROM_FILE = set(dotenv_values(ENV_FILE)) - _BOOT_ENV  # venues du .env : oubliées quand il les retire
 
 
 def _env_stamp() -> tuple[int, int] | None:
     """Date et taille du .env : changent dès qu'il est enregistré."""
     try:
-        st = (ROOT / ".env").stat()
+        st = ENV_FILE.stat()
     except OSError:
         return None
     return st.st_mtime_ns, st.st_size
@@ -160,13 +162,18 @@ class Settings:
         for name, (key_var, url) in OPENAI_COMPAT_PROVIDERS.items():
             key = _env(key_var)
             if key:
-                out[name] = (_env(f"{name.upper()}_BASE_URL") or url, key)
+                out[name] = (compat_base_url(name), key)
         if self.custom_openai_url:
             out["custom"] = (self.custom_openai_url, self.custom_openai_key or "none")
         return out
 
     def external_url(self, request_base: str = "") -> str:
         return self.public_url or request_base.rstrip("/") or f"http://localhost:{self.port}"
+
+
+def compat_base_url(name: str) -> str:
+    """Adresse d'un fournisseur compatible OpenAI : {NAME}_BASE_URL si elle est fixée, sinon celle par défaut."""
+    return _env(f"{name.upper()}_BASE_URL") or OPENAI_COMPAT_PROVIDERS[name][1]
 
 
 settings = Settings()
@@ -177,7 +184,7 @@ def reload_env() -> None:
     les réglages en place."""
     global _FROM_FILE, _STAMP
     _STAMP = _env_stamp()
-    values = {k: v for k, v in dotenv_values(ROOT / ".env").items() if k not in _BOOT_ENV and v is not None}
+    values = {k: v for k, v in dotenv_values(ENV_FILE).items() if k not in _BOOT_ENV and v is not None}
     for key in _FROM_FILE - set(values):  # retirée ou commentée : Ely ne s'en sert plus
         os.environ.pop(key, None)
     os.environ.update(values)
@@ -192,3 +199,25 @@ def reload_if_changed() -> None:
     sans « Actualiser les modèles » ni redémarrage."""
     if _env_stamp() != _STAMP:
         reload_env()
+
+
+def set_env_var(name: str, value: str) -> None:
+    """Écrit NAME=value dans le .env (dernière ligne NAME= remplacée, sinon ajoutée), sans toucher au reste, puis le
+    relit. Fichier créé lisible par son seul propriétaire."""
+    try:
+        text = ENV_FILE.read_text()
+        mode = ENV_FILE.stat().st_mode & 0o777
+    except FileNotFoundError:
+        text, mode = "", 0o600
+    lines = text.splitlines(keepends=True)
+    pattern = re.compile(rf"^(export\s+)?{re.escape(name)}=")
+    hit = next((i for i in reversed(range(len(lines))) if pattern.match(lines[i])), None)
+    if hit is None:
+        lines.append(("\n" if text and not text.endswith("\n") else "") + f"{name}={value}\n")
+    else:
+        lines[hit] = f"{pattern.match(lines[hit]).group(1) or ''}{name}={value}\n"
+    tmp = ENV_FILE.parent / ".env.tmp"
+    tmp.write_text("".join(lines))
+    tmp.chmod(mode)
+    os.replace(tmp, ENV_FILE)
+    reload_env()
