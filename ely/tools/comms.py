@@ -151,8 +151,9 @@ async def email_search(ctx: ToolContext, query: str = "", limit: int = 15, unrea
         footer = "IMAP : résultat borné, exhaustivité non vérifiée ; affiner la période si nécessaire."
     if not items:
         return ToolResult("Aucun e-mail sur cette page.\n" + footer)
-    lines = [f"[{m['id']}] {'● ' if m.get('unread') else ''}{m['date'][:25]} — {m['from']}\n   {m['subject']}\n   {m['snippet'][:160]}"
-             for m in items]
+    lines = [f"[{m['id']}] {'● ' if m.get('unread') else ''}{m['date'][:25]} — {m['from']}"
+             + (f" ({' · '.join(m['labels'])})" if m.get("labels") else "")
+             + f"\n   {m['subject']}\n   {m['snippet'][:160]}" for m in items]
     return ToolResult(f"{len(items)} e-mail(s) sur cette page (limite effective : {limit}) :\n"
                       + "\n".join(lines) + "\n\n" + footer)
 

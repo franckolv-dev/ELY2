@@ -163,5 +163,29 @@ async def test_iso_bounds_in_after_before_become_gmail_dates(gmail_pages):
     assert calls[2][1]['q'] == 'after:2026/10/18 newer_than:7d from:x after:1792836000'
 
 
+async def test_results_show_inbox_or_archive_and_user_labels(gmail_pages, monkeypatch):
+    """Tâche 425 : l'agent disait des factures « libellées Factures et hors de la boîte de réception » alors qu'elles y
+    étaient encore ; la recherche ne montrait ni l'emplacement ni les libellés, et le contrôleur refusait six fois."""
+    ctx, _, _ = gmail_pages
+    msgs = {'inv': ['INBOX', 'UNREAD', 'CATEGORY_UPDATES'], 'done': ['Label_7', 'CATEGORY_UPDATES'], 'junk': ['SPAM']}
+    seen = []
+
+    async def api(uid, method, path, **kwargs):
+        seen.append(path)
+        if path == f'{google.GMAIL}/messages':
+            return {'messages': [{'id': i} for i in msgs]}
+        if path == f'{google.GMAIL}/labels':
+            return {'labels': [{'id': 'Label_7', 'name': 'Factures'}, {'id': 'INBOX', 'name': 'INBOX'}]}
+        return {'payload': {'headers': [{'name': 'Date', 'value': '2026-11-17'}]}, 'labelIds': msgs[path.rsplit('/', 1)[1]]}
+
+    monkeypatch.setattr(google, 'api', api)
+    result = await comms.email_search(ctx, query='from:bouygues-telecom.fr', folder='')
+    lines = {line.split(']')[0][1:]: line for line in result.content.splitlines() if line.startswith('[')}
+    assert lines['inv'].endswith('(boîte de réception)')
+    assert lines['done'].endswith('(archivé · Factures)')
+    assert lines['junk'].endswith('(spam)')
+    assert seen.count(f'{google.GMAIL}/labels') == 1
+
+
 def test_page_token_is_exposed_in_tool_schema():
     assert TOOLS['email_search'].parameters['properties']['page_token']['type'] == 'string'
