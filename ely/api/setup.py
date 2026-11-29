@@ -19,12 +19,17 @@ from ..config import OPENAI_COMPAT_PROVIDERS, settings
 from ..db import db
 from ..llm import chatgpt_provider, registry
 from ..llm.openai_compat import OpenAICompatProvider
+from ..llm.registry import LOCAL
 from .chat import from_this_machine
 
 router = APIRouter()
 
 VARS = {"anthropic": "ANTHROPIC_API_KEY", **{name: var for name, (var, _) in OPENAI_COMPAT_PROVIDERS.items()}}
-BAD_KEY = re.compile(r"[\s\x00-\x1f\x7f#'\"]")
+KEY = re.compile(r"[!-~]{1,512}")  # ASCII imprimable, sans espace : un caractère invisible collé avec la clé est refusé
+# Liste des modèles publique chez OpenRouter (acceptée avec n'importe quelle clé) : on vérifie la clé elle-même
+KEY_CHECK = {"openrouter": "/key"}
+TEST_TIMEOUT = 60
+LOCAL_TEST_TIMEOUT = 600  # LM Studio charge le modèle au premier appel : plusieurs minutes pour un gros modèle
 REFUSED = "Clé refusée par le fournisseur"
 UNREACHABLE = "Fournisseur injoignable : réessayez dans un instant"
 
@@ -56,6 +61,10 @@ async def verify(provider: str, key: str) -> None:
         if provider == "anthropic":
             client = anthropic.AsyncAnthropic(api_key=key, max_retries=0, timeout=15)
             await asyncio.wait_for(client.models.list(limit=1), 15)
+        elif provider in KEY_CHECK:
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(config.compat_base_url(provider) + KEY_CHECK[provider], headers={"Authorization": f"Bearer {key}"})
+                r.raise_for_status()
         else:
             prov = OpenAICompatProvider(provider, config.compat_base_url(provider), key)
             await asyncio.wait_for(prov.list_models(), 15)
@@ -77,7 +86,7 @@ async def setup_key(body: KeyIn, request: Request, user=Depends(auth.admin_user)
     if not var:
         raise HTTPException(400, "Fournisseur inconnu")
     key = body.key.strip()
-    if not key or len(key) > 512 or BAD_KEY.search(key):
+    if not KEY.fullmatch(key) or any(c in key for c in "#'\""):
         raise HTTPException(400, "Clé invalide : collez-la telle quelle, sans espace ni guillemets")
     if var in config._BOOT_ENV:
         raise HTTPException(409, "Cette clé est fixée dans l'environnement qui lance Ely : modifiez-la là-bas")
@@ -95,9 +104,12 @@ async def setup_test(user=Depends(auth.admin_user)):
     ref = registry.resolve("main")
     if not ref:
         return {"ok": False, "error": "Aucun modèle principal disponible"}
+    timeout = LOCAL_TEST_TIMEOUT if ref.partition(":")[0] in LOCAL else TEST_TIMEOUT
     try:
         prov, mid = registry.provider_for(ref)
-        resp = await asyncio.wait_for(prov.chat(mid, [], [{"role": "user", "content": "Réponds OK."}], None, None, 256, "low"), 60)
+        resp = await asyncio.wait_for(prov.chat(mid, [], [{"role": "user", "content": "Réponds OK."}], None, None, 256, "low"), timeout)
+    except TimeoutError:
+        return {"ok": False, "error": f"aucune réponse en {timeout:g} s"}
     except Exception as e:
         return {"ok": False, "error": str(e) or e.__class__.__name__}
     registry.record_usage(user["id"], resp, "setup")

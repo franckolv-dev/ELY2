@@ -202,13 +202,12 @@ def reload_if_changed() -> None:
 
 def set_env_var(name: str, value: str) -> None:
     """Écrit NAME=value dans le .env (dernière ligne NAME= remplacée, sinon ajoutée), sans toucher au reste, puis le
-    relit. Fichier créé lisible par son seul propriétaire."""
+    relit. Le fichier, qui contient des clés, n'est lisible que par son propriétaire."""
     path = ROOT / ".env"
     try:
         text = path.read_text()
-        mode = path.stat().st_mode & 0o777
     except FileNotFoundError:
-        text, mode = "", 0o600
+        text = ""
     lines = text.splitlines(keepends=True)
     pattern = re.compile(rf"^(export\s+)?{re.escape(name)}=")
     hit = next((i for i in reversed(range(len(lines))) if pattern.match(lines[i])), None)
@@ -219,6 +218,6 @@ def set_env_var(name: str, value: str) -> None:
     tmp = ROOT / ".env.tmp"
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # jamais lisible par d'autres
         f.write("".join(lines))
-    tmp.chmod(mode)
+    tmp.chmod(0o600)
     os.replace(tmp, path)
     reload_env()

@@ -35,6 +35,13 @@ def test_env_var_appends_after_a_last_line_without_newline(setup_env):
     assert setup_env.read_text() == "ELY_PORT=8000\nOPENAI_API_KEY=k\n"
 
 
+def test_env_file_with_keys_is_made_private(setup_env):
+    setup_env.write_text("ELY_PORT=8000\n")
+    setup_env.chmod(0o644)  # copié de .env.example par ely.sh install : lisible par les autres comptes du Mac
+    config.set_env_var("OPENAI_API_KEY", "k")
+    assert setup_env.stat().st_mode & 0o777 == 0o600
+
+
 def test_env_file_is_created_private(setup_env):
     config.set_env_var("OPENAI_API_KEY", "k")
     assert setup_env.read_text() == "OPENAI_API_KEY=k\n"
@@ -81,6 +88,13 @@ async def test_refused_key_leaves_env_untouched(setup_env, fake_vendor, user):
     assert not setup_env.exists()
 
 
+async def test_openrouter_key_is_checked_even_though_its_model_list_is_public(setup_env, fake_vendor, user):
+    r = await save_key(user, provider="openrouter", key="sk-or-bad")
+    assert r.status_code == 400 and r.json()["detail"] == "Clé refusée par le fournisseur"
+    assert not setup_env.exists()
+    assert (await save_key(user, provider="openrouter", key="good-key")).status_code == 200
+
+
 async def test_anthropic_refusal_is_not_hidden_by_the_default_model_list(setup_env, fake_vendor, user):
     r = await save_key(user, provider="anthropic", key="sk-ant-bad")
     assert r.status_code == 400 and r.json()["detail"] == "Clé refusée par le fournisseur"
@@ -103,7 +117,8 @@ async def test_good_key_is_saved_and_never_echoed(setup_env, fake_vendor, user):
     assert r.json()["roles"]["main"]["effective"] == "openai:gpt-5"
 
 
-@pytest.mark.parametrize("key", ["a\nANTHROPIC_API_KEY=x", "deux mots", "k#1", "k'1", 'k"1', "k\x00", "x" * 513, ""])
+@pytest.mark.parametrize("key", ["a\nANTHROPIC_API_KEY=x", "deux mots", "k#1", "k'1", 'k"1', "k\x00", "x" * 513, "",
+                                 "clé", "sk-\u200bzero-width"])
 async def test_malformed_key_is_refused(setup_env, user, key):
     r = await save_key(user, key=key)
     assert r.status_code == 400 and r.json()["detail"] == "Clé invalide : collez-la telle quelle, sans espace ni guillemets"
@@ -133,6 +148,18 @@ async def test_setup_test_reports_success_or_the_provider_message(setup_env, fak
         fake_vendor.state["quota"] = True
         r = (await c.post("/api/admin/setup/test", headers=h)).json()
         assert r["ok"] is False and "quota" in r["error"]
+
+
+async def test_setup_test_reports_a_model_that_takes_too_long(setup_env, fake_vendor, user, monkeypatch):
+    from ely.api import setup
+
+    assert (await save_key(user)).status_code == 200
+    monkeypatch.setattr(setup, "TEST_TIMEOUT", 0.2)
+    fake_vendor.state["delay"] = 1
+    async with client() as c:
+        h = await login(c, user)
+        r = (await c.post("/api/admin/setup/test", headers=h)).json()
+    assert r == {"ok": False, "error": "aucune réponse en 0.2 s"}
 
 
 async def test_setup_test_without_a_model(setup_env, user):

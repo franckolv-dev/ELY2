@@ -133,7 +133,8 @@ def setup_env(tmp_path, monkeypatch):
 @pytest.fixture
 async def fake_vendor(monkeypatch):
     """Faux fournisseurs de modèles : un compatible OpenAI (/openai/v1, clé « good-key ») et Anthropic (/anthropic,
-    qui refuse toute clé). state["quota"] = True : le compte n'a plus de crédit."""
+    qui refuse toute clé), et OpenRouter, dont la liste des modèles est publique. state["quota"] = True : le compte n'a
+    plus de crédit ; state["delay"] : secondes avant la réponse du modèle."""
     import socket
     from types import SimpleNamespace
 
@@ -141,7 +142,7 @@ async def fake_vendor(monkeypatch):
     from fastapi import FastAPI, Header
     from fastapi.responses import JSONResponse, Response
 
-    app, state = FastAPI(), {"good": "good-key", "quota": False}
+    app, state = FastAPI(), {"good": "good-key", "quota": False, "delay": 0}
 
     @app.get("/openai/v1/models")
     def models(authorization: str = Header("")):
@@ -150,10 +151,21 @@ async def fake_vendor(monkeypatch):
         return {"data": [{"id": "gpt-5"}]}
 
     @app.post("/openai/v1/chat/completions")
-    def completions():
+    async def completions():
+        await asyncio.sleep(state["delay"])
         if state["quota"]:
             return JSONResponse({"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}, 429)
         return Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', media_type="text/event-stream")
+
+    @app.get("/openrouter/v1/models")
+    def openrouter_models():  # publique chez OpenRouter : n'importe quelle clé y est acceptée
+        return {"data": [{"id": "anthropic/claude-opus-5"}]}
+
+    @app.get("/openrouter/v1/key")
+    def openrouter_key(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "No auth credentials found", "code": 401}}, 401)
+        return {"data": {"label": "test"}}
 
     @app.get("/anthropic/v1/models")
     def anthropic_models():
@@ -170,6 +182,7 @@ async def fake_vendor(monkeypatch):
     url = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("OPENAI_BASE_URL", f"{url}/openai/v1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", f"{url}/anthropic")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", f"{url}/openrouter/v1")
     yield SimpleNamespace(url=url, state=state)
     server.should_exit = True
     await task

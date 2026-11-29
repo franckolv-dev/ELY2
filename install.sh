@@ -12,8 +12,10 @@ ely_install() {
   set -uo pipefail
   local repo="https://github.com/franckolv-dev/ELY2.git"
   local dir="${ELY_DIR:-$HOME/Ely}"
+  case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
+  while [ "${#dir}" -gt 1 ] && [ "${dir%/}" != "$dir" ]; do dir="${dir%/}"; done  # ~/Ely/ et ~/Ely : même Ely
   local poll="${ELY_INSTALL_POLL:-}"
-  local lang=en os port other="" fresh=0 deadline
+  local lang=en os port other="" deadline
   case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in fr*) lang=fr ;; esac
 
   say() { if [ "$lang" = fr ]; then echo "$1"; else echo "$2"; fi; }
@@ -84,14 +86,14 @@ ely_install() {
   else
     say "-> téléchargement d'Ely dans $dir" "-> downloading Ely into $dir"
     git clone "$repo" "$dir" || fail "le téléchargement a échoué (connexion à GitHub ?)." "the download failed (connection to GitHub?)."
-    fresh=1
     say "-> installation (Python, dépendances, navigateur de l'agent) : quelques minutes." \
         "-> installing (Python, dependencies, the agent's browser): a few minutes."
     (cd "$dir" && ./ely.sh install) || fail "l'installation a échoué (voir ci-dessus)." "the installation failed (see above)."
   fi
 
-  # 7. port : 8000 souvent pris sur un Mac de développeur, par un autre programme qu'Ely
-  if [ "$fresh" = 1 ]; then
+  # 7. port : 8000 souvent pris sur un Mac de développeur, par un autre programme qu'Ely (aussi quand un premier essai
+  #    s'est arrêté avant le démarrage automatique)
+  if [ "$other" != "$dir/ely.sh" ]; then
     if listening "$port" && ! healthy "$port"; then
       local p=$((port + 1))
       while [ "$p" -le $((port + 99)) ] && listening "$p"; do p=$((p + 1)); done
