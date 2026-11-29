@@ -18,7 +18,8 @@ def _keys() -> tuple[str, str]:
 @tool("image_generate", "Crée une image à partir d'une description (illustration de post, visuel, logo…). L'image est enregistrée dans les fichiers.",
       {"prompt": {"type": "string", "description": "Description détaillée de l'image"},
        "size": {"type": "string", "enum": ["1024x1024", "1536x1024", "1024x1536"]}},
-      ["prompt"], label="Création d'image", icon="🎨", timeout=240, available=lambda ctx: any(_keys()))
+      ["prompt"], label="Création d'image", icon="🎨", timeout=240, available=lambda ctx: any(_keys()),
+      check=False)
 async def image_generate(ctx: ToolContext, prompt: str, size: str = "1024x1024") -> ToolResult:
     openai_key, gemini_key = _keys()
     data = None

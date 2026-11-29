@@ -15,13 +15,17 @@ BROWSER_HINT = {
 }
 
 
+async def _check_social_post(ctx: ToolContext, args: dict) -> str | None:
+    return f"publier sur {args.get('platform')} : « {' '.join((args.get('text') or '').split())[:120]} »"
+
+
 @tool("social_post", """Publie un message sur un réseau social (linkedin, facebook, instagram, x, threads, bluesky).
 Utilise l'API si le compte est connecté ; sinon la réponse t'indique comment publier avec l'outil browser
 (la session de l'utilisateur y est persistante). Rédige un texte adapté au réseau (ton, longueur, hashtags).""",
       {"platform": {"type": "string", "enum": list(BROWSER_HINT)}, "text": {"type": "string"},
        "image": {"type": "string", "description": "Chemin d'une image de l'espace de fichiers (facultatif)"},
        "link": {"type": "string"}},
-      ["platform", "text"], label="Publication", icon="📣", timeout=120)
+      ["platform", "text"], label="Publication", icon="📣", timeout=120, check=_check_social_post)
 async def social_post(ctx: ToolContext, platform: str, text: str, image: str = "", link: str = "") -> ToolResult:
     img = ctx.resolve_path(image) if image else None
     if img and not img.exists():

@@ -48,6 +48,11 @@ def decide(messages: list[dict]) -> tuple[str, list[dict]]:
     ask = text_of(messages[last_user_i])
     if "contrôleur qualité" in ask:
         return json.dumps({"done": True, "missing": ""}), []
+    if ask.startswith("[Contrôle des actions d'Ely]"):  # juge du contrôle des actions : cite la dernière demande
+        said = [line[len("Personne : "):] for line in ask.splitlines() if line.startswith("Personne : ")]
+        verdict = {"verdict": "couvert", "citation": said[-1], "raison": "demandé"} if said else \
+            {"verdict": "demander", "citation": "", "raison": "rien de demandé"}
+        return json.dumps(verdict, ensure_ascii=False), []
     if "Donne un titre" in ask:
         if "contact" in ask.lower():
             return "Ajout d'un contact", []
