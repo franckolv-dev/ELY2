@@ -267,7 +267,8 @@ async def gmail_manage(user_id: int, ids: list[str], action: str, label: str = "
         lid = next((x["id"] for x in labels if x["name"].lower() == label.lower()), None)
         if not lid:
             lid = (await api(user_id, "POST", f"{GMAIL}/labels", json={"name": label}))["id"]
-        add, remove = [lid], ["INBOX"]
+        # déplacer, c'est aussi sortir du spam ; vers INBOX, Gmail refusait d'ajouter et retirer le même libellé
+        add, remove = [lid], ["SPAM"] if lid == "INBOX" else ["INBOX", "SPAM"]
     await api(user_id, "POST", f"{GMAIL}/messages/batchModify", json={"ids": ids, "addLabelIds": add, "removeLabelIds": remove})
 
 

@@ -112,12 +112,15 @@ async def email_send(ctx: ToolContext, body: str, to: str = "", subject: str = "
     return ToolResult(f"{what} à {to} — objet : « {subject} »" + (f" ({len(attachments)} pièce(s) jointe(s))" if attachments else ""))
 
 
+GMAIL_BOXES = {"spam", "trash", "sent", "drafts", "starred", "important", "snoozed", "anywhere"}
+
+
 @tool("email_search", """Cherche des e-mails dans la boîte de l'utilisateur. Sans requête : les plus récents.
 Avec Gmail, la requête suit la syntaxe Gmail (from:, subject:, is:unread, newer_than:7d, has:attachment…).
 Résultats paginés : reprendre le next_page_token avec les mêmes query/unread_only/limit dans page_token.
 Pour un scan complet, borner les dates, collecter les pages et dédupliquer les IDs AVANT le tri ; une boîte peut évoluer.""",
       {"query": {"type": "string"}, "limit": {"type": "integer", "description": "défaut 15, maximum effectif 50 par page"},
-       "unread_only": {"type": "boolean"}, "folder": {"type": "string", "description": "Dossier IMAP (défaut INBOX)"},
+       "unread_only": {"type": "boolean"}, "folder": {"type": "string", "description": "Dossier (défaut INBOX) ; Gmail : SPAM, TRASH, SENT ou un libellé"},
        "page_token": {"type": "string", "description": "Gmail seulement : next_page_token renvoyé par la page précédente"}},
       [], label="Recherche e-mail", icon="📬", timeout=90, untrusted=True, effects=False)
 async def email_search(ctx: ToolContext, query: str = "", limit: int = 15, unread_only: bool = False,
@@ -130,6 +133,11 @@ async def email_search(ctx: ToolContext, query: str = "", limit: int = 15, unrea
         from .pim import user_tz
 
         query = _gmail_dates(query, user_tz(ctx.user))
+        box = folder.strip().lower()
+        if box and box != "inbox" and "in:" not in query.lower() and "label:" not in query.lower():
+            # Gmail ignorait folder : folder=SPAM cherchait partout sauf dans le spam (tâche 422)
+            box = box.removeprefix("[gmail]/")
+            query = (f"in:{box}" if box in GMAIL_BOXES else f'label:"{folder.strip()}"') + (f" {query}" if query else "")
         q = (query + (" is:unread" if unread_only else "")).strip() or "in:inbox"
         page = await g.gmail_search_page(ctx.user_id, q, limit, page_token)
         items = page["messages"]
@@ -154,7 +162,7 @@ MANAGED = {"trash": "mis à la corbeille", "archive": "archivé(s)", "label": "c
 
 
 @tool("email_manage", """Trie des e-mails à partir de leurs ids (email_search) : trash (corbeille, récupérable), archive,
-label (déplace sous le libellé `label`, créé s'il manque), read, unread. Traite tous les ids en un appel.
+label (déplace sous le libellé `label`, créé s'il manque, hors du spam ; INBOX = boîte de réception), read, unread. Traite tous les ids en un appel.
 trash laisse en place les messages de correspondants (personnes à qui le compte a déjà écrit, ou lui-même).""",
       {"ids": {"type": "array", "items": {"type": "string"}},
        "action": {"type": "string", "enum": list(MANAGED)}, "label": {"type": "string"},
