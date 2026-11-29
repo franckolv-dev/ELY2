@@ -340,8 +340,8 @@ class Registry:
         raise LLMError("Aucun modèle n'a pu répondre : " + " | ".join(errors[-4:]), retryable=transient)
 
     async def complete(self, prompt: str, *, role: str = "fast", system: str = "", max_tokens: int = 4000,
-                       user_id: int | None = None, purpose: str = "background") -> str:
-        args = dict(role=role, system=[system] if system else [], max_tokens=max_tokens,
+                       user_id: int | None = None, purpose: str = "background", model: str | None = None) -> str:
+        args = dict(role=role, model=model, system=[system] if system else [], max_tokens=max_tokens,
                     messages=[{"role": "user", "content": prompt}], effort="low", user_id=user_id, purpose=purpose)
         resp = await self.chat(**args)
         if not resp.text and len(self.chain(role)) > 1:

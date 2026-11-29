@@ -175,6 +175,44 @@ async def test_a_slow_local_verifier_hands_the_verdict_to_the_next_model(fake, u
     assert verifiers == ["fast", "agent", "agent"]
 
 
+async def test_a_slow_local_verifier_skips_the_slow_local_main_model(fake, user, monkeypatch):
+    """Tâches 429 à 432 : le contrôleur local (fast) dépassait le délai, le relais allait au modèle principal, local et
+    aussi lent sur la même machine, et la vérification était abandonnée sans jamais joindre le modèle distant :
+    quatre tâches sur six « sans confirmation ». Le verdict vient du premier modèle distant de la chaîne."""
+    from ely.agent import loop
+    from ely.llm import registry
+
+    local = FakeProvider("lmstudio")
+    verifiers = []
+
+    async def slow_verifier(model, system, messages, tools):
+        if "contrôleur qualité" in last_user_text(messages):
+            verifiers.append(f"lmstudio:{model}")
+            await asyncio.sleep(30)
+            return '{"done": true, "missing": ""}'
+        return "Demain à Béziers : ciel couvert, 15 à 24 °C."
+
+    def remote(model, system, messages, tools):
+        if "contrôleur qualité" in last_user_text(messages):
+            verifiers.append(f"fake:{model}")
+        return '{"done": true, "missing": ""}'
+
+    local.script = slow_verifier
+    registry.providers["lmstudio"] = local
+    registry.catalog["lmstudio"] = local.models
+    registry.status["lmstudio"] = "ok (2 modèles)"
+    db.set_setting("model_main", "lmstudio:agent")
+    db.set_setting("model_fast", "lmstudio:fast")
+    db.set_setting("model_strong", "fake:agent")
+    monkeypatch.setattr(loop, "VERIFY_DEADLINE", 0.3)
+    fake.script = remote
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Quelle est la météo demain à Béziers ?")
+    await wait_idle(cid, timeout=5)
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    assert verifiers == ["lmstudio:fast", "fake:agent"]
+
+
 async def test_mac_stays_awake_only_while_a_task_works(fake, user, monkeypatch):
     """Tâche 351 : le Mac s'est mis en veille en plein résumé matinal, figé de 9 h 04 à 11 h 16. Une tâche qui
     travaille retient la veille ; une question en attente de réponse et la fin de la tâche la libèrent."""
