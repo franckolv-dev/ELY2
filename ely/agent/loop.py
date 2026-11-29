@@ -27,7 +27,7 @@ from ..db import db, now
 from ..llm import LLMError, claude_agent, parse_json_loose, registry
 from ..llm.base import LLMResponse, estimate_tokens, message_text
 from ..llm.registry import LOCAL, STALL_PENALTY
-from ..tools import EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
+from ..tools import EXTERNAL_END, EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
 from .prompts import STABLE, dynamic_block, today_text
 from .runner import ConvState, Runner, public_message, save_message
 
@@ -145,10 +145,11 @@ def uncertain_calls(history: list[dict]) -> set[str]:
 
 
 def action_log(history: list[dict], limit_chars: int = 12000) -> str:
-    """Journal pour le contrôleur. Tâche longue : les lectures de contenu tiers (recherches, e-mails, pages) sont abrégées,
-    sauf les plus récentes ; sinon seule la fin restait et le contrôleur réclamait des « preuves » (bilan notify, mises à
-    la corbeille) coupées du début du journal (six refus pour un seul nettoyage Gmail)."""
-    lines: list[tuple[str, str]] = []  # (ligne complète, ligne abrégée ou "" si à garder entière)
+    """Journal pour le contrôleur. L'en-tête externe est retiré pour que le corps d'un e-mail ou d'une page reste
+    visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 », trois refus en boucle).
+    Tâche longue : les lectures de contenu tiers sont abrégées (les 8 dernières gardent 350 car. utiles) pour
+    préserver le début du journal (bilan notify, mises à la corbeille)."""
+    lines: list[tuple[str, str, str]] = []  # (complet, condensé récent, abrégé ancien)
     results = {m["tool_call_id"]: m for m in history if m["role"] == "tool"}
     for m in history:
         if m["role"] == "assistant":
@@ -157,19 +158,34 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                 args = json.dumps(tc.get("arguments", {}), ensure_ascii=False)
                 status = "ÉCHEC" if r.get("is_error") else "ok"
                 content = r.get("content") if isinstance(r.get("content"), str) else ""
-                full = f"- {tc['name']}({args[:200]}) → {status} : {content[:350]}"
-                short = ""
-                if (t := TOOLS.get(tc["name"])) and t.untrusted:
-                    gist = " ".join(content.replace(EXTERNAL_START.format(name=tc["name"]), "").split())
-                    short = f"- {tc['name']}({args[:120]}) → {status} : {gist[:100]}"
-                lines.append((full, short))
+                t = TOOLS.get(tc["name"])
+                if t and t.untrusted:
+                    clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
+                    full = f"- {tc['name']}({args[:200]}) → {status} : {clean[:1000]}"
+                    medium = f"- {tc['name']}({args[:200]}) → {status} : {clean[:350]}"
+                    short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
+                else:
+                    full = f"- {tc['name']}({args[:200]}) → {status} : {content[:350]}"
+                    medium = full
+                    short = ""
+                lines.append((full, medium, short))
         elif m["role"] == "user" and m.get("kind") == "control":
-            lines.append((f"- [contrôle] {message_text(m)[:200]}", ""))
-    text = "\n".join(full for full, _ in lines)
+            line = f"- [contrôle] {message_text(m)[:200]}"
+            lines.append((line, line, ""))
+    text = "\n".join(full for full, _, _ in lines)
     if len(text) > limit_chars:
         recent = len(lines) - 8
-        text = "\n".join(short if short and i < recent else full for i, (full, short) in enumerate(lines))
+        text = "\n".join(short if short and i < recent else medium for i, (_, medium, short) in enumerate(lines))
     return text[-limit_chars:] if len(text) > limit_chars else (text or "(aucune action)")
+
+
+def memories_section(dynamic_prompt: str) -> str:
+    """Extrait la section « # Souvenirs pertinents » déjà construite pour l'agent (tâche 441 : le contrôleur ignorait
+    qu'un mail Digiposte était déjà marqué traité en mémoire et exigeait une revérification Drive interdite)."""
+    marker = "# Souvenirs pertinents\n"
+    if marker not in (dynamic_prompt or ""):
+        return ""
+    return dynamic_prompt.split(marker, 1)[1].split("\n\n# ", 1)[0].strip()[:2500]
 
 
 # Valeurs laissées en blanc dans une réponse (« [Lien de la fiche produit] », « [Nom du vendeur] ») : rien n'a été constaté
@@ -339,15 +355,26 @@ def read_verdict(raw: str) -> tuple[bool, str]:
     raise ValueError(f"verdict illisible : {raw[:200]}")
 
 
-async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "") -> tuple[bool | None, str]:
+async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
+                 memories: str = "") -> tuple[bool | None, str]:
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
+    mem_block = (f"\nSOUVENIRS CONNUS DE L'AGENT (déjà vérifiés lors de tâches précédentes) :\n{memories[:2500]}\n"
+                 if memories else "")
+    scheduled = objective.startswith("[Tâche planifiée")
+    schedule_rule = (
+        "- Cette demande est l'EXÉCUTION ponctuelle d'une tâche déjà planifiée ([Tâche planifiée …]) : ne JAMAIS exiger "
+        "d'appeler l'outil schedule (ni pour la créer, la vérifier ou la mettre à jour) ; juge uniquement l'exécution demandée."
+        if scheduled else
+        "- Modifier une routine, une veille ou une tâche planifiée (fréquence, conditions d'envoi, contenu) est une action :\n"
+        "  satisfaite seulement par un appel schedule (update) réussi, jamais par « c'est noté »."
+    )
     prompt = f"""Tu es le contrôleur qualité d'un agent autonome. Détermine si la DEMANDE de l'utilisateur est entièrement satisfaite.
 {when}
 DEMANDE (et ajouts éventuels) :
 {objective[:4000]}
-
+{mem_block}
 ACTIONS EFFECTUÉES PAR L'AGENT (outils et résultats) :
 {action_log(history)}
 
@@ -365,8 +392,9 @@ Règles :
 - Si l'agent déclare un blocage : non satisfaite s'il reste des alternatives raisonnables (autre site, navigateur,
   autre méthode, recherche).
 - Blocage que seul l'utilisateur peut lever (compte à reconnecter, ex. invalid_grant ; connexion ou autorisation
-  exigée sans identifiants enregistrés) : satisfaite si les résultats d'outils le prouvent, que l'agent a tenté l'autre
-  accès disponible, n'annonce rien de faux et dit précisément à l'utilisateur quoi faire. Ne pas relancer.
+  exigée sur un site tiers sans identifiants enregistrés) : satisfaite dès que les résultats d'outils le prouvent,
+  que l'agent a tenté les accès disponibles, n'annonce rien de faux et signale clairement le blocage (ce qui n'a pas
+  pu être fait et pourquoi). Ne pas relancer pour reformuler ni exiger ask_user, en particulier sur une tâche planifiée.
 - Si le seul manque est une action de l'utilisateur (fournir un fichier ou une information qu'il est seul à avoir,
   faire un essai de son côté) que l'agent lui a demandée : satisfaite.
 - Ne jamais exiger plus que la demande : ni achat, panier, parcours de commande, création de compte sur un site, saisie
@@ -374,8 +402,10 @@ Règles :
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
 - Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
   que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
-- Modifier une routine, une veille ou une tâche planifiée (fréquence, conditions d'envoi, contenu) est une action :
-  satisfaite seulement par un appel schedule (update) réussi, jamais par « c'est noté ».
+- Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
+  une période a déjà été traité lors d'une tâche précédente : ne demande pas de le revérifier si la demande ne l'exige pas
+  ou l'interdit.
+{schedule_rule}
 Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)"}}"""
     deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
     relay = None
@@ -774,7 +804,8 @@ class AgentLoop:
             final = "done"
             if not TRIVIAL.match(objective.strip()):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
-                done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user))
+                done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user),
+                                             memories_section(system[1]))
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"
