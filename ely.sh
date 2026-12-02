@@ -19,25 +19,26 @@ PLIST="$HOME/Library/LaunchAgents/fr.ely.agent.plist"  # service launchd (macOS)
 env_value() { grep -E "^(export[[:space:]]+)?$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*//' | tr -d '"' | tr -d "'" ; }
 
 install() {
+  if [ ! -f .env ]; then
+    cp .env.example .env && chmod 600 .env  # recevra des clés d'API : lisible par vous seul
+    echo "→ fichier .env créé : le modèle se choisit ensuite dans le navigateur, au premier lancement."
+  fi
   if ! command -v uv >/dev/null 2>&1; then
     echo "→ installation de uv (gestionnaire Python)…"
     curl -LsSf https://astral.sh/uv/install.sh | sh
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    command -v uv >/dev/null 2>&1 || { echo "✗ uv ne s'est pas installé (connexion ?)"; return 1; }
   fi
-  [ -x "$PY" ] || uv venv .venv --python 3.12
+  [ -x "$PY" ] || uv venv .venv --python 3.12 || { echo "✗ Python 3.12 n'a pas pu être préparé"; return 1; }
   echo "→ dépendances…"
   local extras="dev"
   # Claude (Agent SDK, ~250 Mo avec son CLI) : seulement si une clé Anthropic ou un jeton Claude Code est dans .env
   if [ -n "$(env_value ANTHROPIC_API_KEY)" ] || [ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]; then extras="dev,claude"; fi
-  uv pip install --python "$PY" -q -e ".[$extras]"
+  uv pip install --python "$PY" -q -e ".[$extras]" || { echo "✗ les dépendances ne se sont pas installées (connexion ?)"; return 1; }
   if [ -z "$(env_value ELY_BROWSER_CHANNEL)" ] && [ -z "$(env_value ELY_BROWSER_EXECUTABLE)" ]; then
     echo "→ navigateur Chromium pour l'agent…"
-    "$PY" -m playwright install chromium >/dev/null
+    "$PY" -m playwright install chromium >/dev/null || { echo "✗ Chromium ne s'est pas installé (connexion ?)"; return 1; }
     chromium_libs
-  fi
-  if [ ! -f .env ]; then
-    cp .env.example .env
-    echo "→ fichier .env créé : ajoutez vos clés d'API (ou lancez simplement LM Studio)."
   fi
   sha1sum pyproject.toml 2>/dev/null | cut -d' ' -f1 > .venv/.deps || shasum pyproject.toml | cut -d' ' -f1 > .venv/.deps
   echo "✓ installation terminée"
