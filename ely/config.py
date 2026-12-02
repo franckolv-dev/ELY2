@@ -6,6 +6,7 @@ configurer d'autre qu'une clé de modèle (ou LM Studio).
 from __future__ import annotations
 
 import os
+import re
 import secrets
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -160,13 +161,18 @@ class Settings:
         for name, (key_var, url) in OPENAI_COMPAT_PROVIDERS.items():
             key = _env(key_var)
             if key:
-                out[name] = (_env(f"{name.upper()}_BASE_URL") or url, key)
+                out[name] = (compat_base_url(name), key)
         if self.custom_openai_url:
             out["custom"] = (self.custom_openai_url, self.custom_openai_key or "none")
         return out
 
     def external_url(self, request_base: str = "") -> str:
         return self.public_url or request_base.rstrip("/") or f"http://localhost:{self.port}"
+
+
+def compat_base_url(name: str) -> str:
+    """Adresse d'un fournisseur compatible OpenAI : {NAME}_BASE_URL si elle est fixée, sinon celle par défaut."""
+    return _env(f"{name.upper()}_BASE_URL") or OPENAI_COMPAT_PROVIDERS[name][1]
 
 
 settings = Settings()
@@ -192,3 +198,26 @@ def reload_if_changed() -> None:
     sans « Actualiser les modèles » ni redémarrage."""
     if _env_stamp() != _STAMP:
         reload_env()
+
+
+def set_env_var(name: str, value: str) -> None:
+    """Écrit NAME=value dans le .env (dernière ligne NAME= remplacée, sinon ajoutée), sans toucher au reste, puis le
+    relit. Le fichier, qui contient des clés, n'est lisible que par son propriétaire."""
+    path = ROOT / ".env"
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        text = ""
+    lines = text.splitlines(keepends=True)
+    pattern = re.compile(rf"^(export\s+)?{re.escape(name)}=")
+    hit = next((i for i in reversed(range(len(lines))) if pattern.match(lines[i])), None)
+    if hit is None:
+        lines.append(("\n" if text and not text.endswith("\n") else "") + f"{name}={value}\n")
+    else:
+        lines[hit] = f"{pattern.match(lines[hit]).group(1) or ''}{name}={value}\n"
+    tmp = ROOT / ".env.tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # jamais lisible par d'autres
+        f.write("".join(lines))
+    tmp.chmod(0o600)
+    os.replace(tmp, path)
+    reload_env()

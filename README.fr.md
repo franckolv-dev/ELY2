@@ -63,26 +63,63 @@ Tout le détail dans le [journal des versions](CHANGELOG.md).
 
 ## Démarrage
 
+### Sur Mac, en une ligne
+
+1. Ouvrez **Terminal** : `Cmd` + `Espace`, tapez « Terminal », puis `Entrée`.
+2. Collez cette ligne, puis `Entrée` :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/franckolv-dev/ELY2/main/install.sh | bash
+```
+
+3. Le navigateur s'ouvre sur **http://localhost:8000** : créez votre compte (le premier devient administrateur), puis
+   choisissez le modèle qui fera réfléchir Ely : LM Studio, abonnement ChatGPT ou clé d'API. Une clé est vérifiée auprès
+   du fournisseur avant d'être enregistrée, et Ely essaie le modèle avant de se dire prête : pas besoin d'ouvrir le
+   fichier `.env`.
+
+L'installeur ([`install.sh`](install.sh), à lire avant de le lancer si vous le souhaitez) télécharge Ely dans `~/Ely`,
+installe ce qu'il lui faut (Python, dépendances, navigateur de l'agent), la fait démarrer avec votre session et l'ouvre
+dans le navigateur. Comptez quelques minutes, davantage si macOS installe d'abord ses outils de développement. Il ne
+demande jamais votre mot de passe. Si une autre installation d'Ely démarre déjà avec votre session, il s'arrête sans
+rien toucher et indique comment la mettre à jour ou la retirer ; si le port 8000 est pris par un autre programme, il en
+choisit un autre et l'affiche.
+
+**Mettre Ely à jour** : relancez la même ligne, ou `~/Ely/ely.sh update`. Préférez-les à `git pull` : Ely modifie
+parfois son propre code (auto-amélioration), et `git pull` refuse alors de réunir les deux historiques ; `update` garde
+ses améliorations et les vôtres, puis redémarre le service. La version qui tourne s'affiche au démarrage et dans le menu
+du compte.
+
+### Ce qui reste à faire à la main
+
+- **Les outils de développement d'Apple**, si git manque sur le Mac : une fenêtre de macOS à valider (« Installer »),
+  pendant que l'installeur attend.
+- **L'extension Chrome**, en mode développeur tant qu'elle n'est pas sur le Chrome Web Store : trois étapes, voir
+  [Le navigateur d'Ely](#le-navigateur-dely--votre-chrome).
+- **Gmail, Google Agenda, Contacts** : un client OAuth Google propre à chaque installation (`GOOGLE_CLIENT_ID` et
+  `GOOGLE_CLIENT_SECRET` dans `.env`), voir [Connexions](#connexions).
+- **Le téléphone** : une adresse HTTPS, le plus simplement avec Tailscale, voir
+  [Depuis le téléphone Android](#depuis-le-téléphone-android).
+- **L'abonnement ChatGPT** : `codex login` sur le Mac avant l'import ; l'assistant affiche les deux commandes.
+
+### Installation manuelle (Linux, WSL2, développeurs)
+
 ```bash
 git clone https://github.com/franckolv-dev/ELY2.git
 cd ELY2
 ./ely.sh            # installe tout au premier lancement (Python, dépendances, Chromium), puis démarre
 ```
 
-1. Ouvrez le fichier `.env` créé et mettez **au moins une clé d'API** (par exemple `ANTHROPIC_API_KEY`), ou lancez simplement LM Studio.
-   Plus tard, après toute modification du `.env`, Réglages → Modèles → « Actualiser les modèles » suffit : pas besoin de redémarrer.
-2. Relancez `./ely.sh`, ouvrez **http://localhost:8000** : le premier compte créé devient administrateur.
-3. Pour qu'Ely démarre toute seule avec votre session : `./ely.sh service` (launchd sur Mac, systemd sous Linux et WSL).
-
-**Mettre Ely à jour** : `./ely.sh update`, puis relancez Ely (le service, lui, redémarre tout seul). Préférez-le à `git pull` :
-Ely modifie parfois son propre code (auto-amélioration), et `git pull` refuse alors de réunir les deux historiques ;
-`update` garde ses améliorations et les vôtres. La version qui tourne s'affiche au démarrage et dans le menu du compte.
+Ouvrez **http://localhost:8000** : le premier compte créé devient administrateur, et l'assistant fait choisir le modèle.
+Les clés peuvent aussi s'écrire dans `.env` ; après une modification, Réglages > Modèles > « Actualiser les modèles »
+suffit, sans redémarrer. Pour qu'Ely démarre toute seule avec votre session : `./ely.sh service` (launchd sur Mac,
+systemd sous Linux et WSL). La ligne d'installation fonctionne aussi sous Linux et WSL2, si git est installé.
 
 Les autres commandes : `./ely.sh install` (dépendances), `./ely.sh test` (tests), `./ely.sh unservice`.
 
 **« Le port 8000 est déjà utilisé »** : un autre programme l'occupe, souvent l'ancien Ely en Docker
 (`docker compose down` dans son dossier) ou une instance d'Ely déjà lancée en service. Ely affiche qui l'occupe ;
-vous pouvez aussi simplement choisir un autre port avec `ELY_PORT=8001` dans `.env`.
+vous pouvez aussi simplement choisir un autre port avec `ELY_PORT=8001` dans `.env`. L'installation en une ligne choisit
+seule un port libre.
 
 ### Linux
 

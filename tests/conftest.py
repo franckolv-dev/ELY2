@@ -148,6 +148,91 @@ def fake():
 
 
 @pytest.fixture
+def setup_env(tmp_path, monkeypatch):
+    """.env temporaire (absent au départ) et registre vide : rien de la machine ni des autres tests."""
+    from ely import config
+    from ely.db import db
+    from ely.llm import chatgpt_provider, registry
+    from ely.llm.registry import ROLES
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "_STAMP", config._STAMP)  # sinon le vrai .env passerait pour modifié et serait relu
+    monkeypatch.setattr(config, "_BOOT_ENV", config._BOOT_ENV - {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    chatgpt_provider.disconnect()
+    for role in (*ROLES, "fallbacks"):
+        db.set_setting(f"model_{role}", "auto")
+    db.run("DELETE FROM usage")
+    registry.build_providers()
+    registry.catalog, registry.status, registry.refreshed_at, registry.stalled = {}, {}, 0, {}
+    yield path
+    for k in config._FROM_FILE:
+        os.environ.pop(k, None)
+    config._FROM_FILE = set()
+    config.settings.__init__()
+    registry.build_providers()
+
+
+@pytest.fixture
+async def fake_vendor(monkeypatch):
+    """Faux fournisseurs de modèles : un compatible OpenAI (/openai/v1, clé « good-key ») et Anthropic (/anthropic,
+    qui refuse toute clé), et OpenRouter, dont la liste des modèles est publique. state["quota"] = True : le compte n'a
+    plus de crédit ; state["delay"] : secondes avant la réponse du modèle."""
+    import socket
+    from types import SimpleNamespace
+
+    import uvicorn
+    from fastapi import FastAPI, Header
+    from fastapi.responses import JSONResponse, Response
+
+    app, state = FastAPI(), {"good": "good-key", "quota": False, "delay": 0}
+
+    @app.get("/openai/v1/models")
+    def models(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "Incorrect API key provided"}}, 401)
+        return {"data": [{"id": "gpt-5"}]}
+
+    @app.post("/openai/v1/chat/completions")
+    async def completions():
+        await asyncio.sleep(state["delay"])
+        if state["quota"]:
+            return JSONResponse({"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}, 429)
+        return Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', media_type="text/event-stream")
+
+    @app.get("/openrouter/v1/models")
+    def openrouter_models():  # publique chez OpenRouter : n'importe quelle clé y est acceptée
+        return {"data": [{"id": "anthropic/claude-opus-5"}]}
+
+    @app.get("/openrouter/v1/key")
+    def openrouter_key(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "No auth credentials found", "code": 401}}, 401)
+        return {"data": {"label": "test"}}
+
+    @app.get("/anthropic/v1/models")
+    def anthropic_models():
+        return JSONResponse({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}, 401)
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="off", log_level="error"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    url = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("OPENAI_BASE_URL", f"{url}/openai/v1")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"{url}/anthropic")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", f"{url}/openrouter/v1")
+    yield SimpleNamespace(url=url, state=state)
+    server.should_exit = True
+    await task
+
+
+@pytest.fixture
 def user():
     from ely import auth
     from ely.db import db
