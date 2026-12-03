@@ -21,6 +21,7 @@ import unicodedata
 from dataclasses import replace
 from urllib.parse import unquote
 
+from .. import trust
 from ..auth import tv
 from ..config import settings
 from ..db import db, now
@@ -742,7 +743,10 @@ class AgentLoop:
 
         if pending:  # reprise après redémarrage pendant une question à l'utilisateur
             answer = await self.ask(pending["question"], pending.get("options"), pending["tool_call_id"])
-            msg = {"role": "tool", "tool_call_id": pending["tool_call_id"], "name": "ask_user", "content": f"Réponse de l'utilisateur : {answer}"}
+            # question du contrôle des actions : l'accord attend l'appel identique, refait par le modèle
+            name, content = trust.answered(self.run_id, pending["tool_call_id"], answer) or \
+                ("ask_user", f"Réponse de l'utilisateur : {answer}")
+            msg = {"role": "tool", "tool_call_id": pending["tool_call_id"], "name": name, "content": content}
             self.persist(msg)
             history = load_history(self.conv_id)
 

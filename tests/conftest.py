@@ -31,11 +31,16 @@ os.environ["ELY_ADMIN_INTERNAL_HOSTS"] = "127.0.0.1,localhost"
 _config.settings.__init__()
 
 import asyncio  # noqa: E402
+import json  # noqa: E402
 from typing import Callable  # noqa: E402
 
 import pytest  # noqa: E402
 
 from ely.llm.base import LLMError, LLMResponse, ModelInfo, ToolCall  # noqa: E402
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "trust: contrôle des actions réel (les autres tests le contournent)")
 
 
 class FakeProvider:
@@ -47,6 +52,9 @@ class FakeProvider:
         self.name = name
         self.script: Callable | None = None
         self.calls: list[dict] = []
+        self.judge: Callable | None = None  # juge du contrôle des actions ; par défaut default_judge
+        self.judged: list[str] = []  # prompts reçus par le juge
+        self.judge_models: list[str] = []
         self.models = [ModelInfo(id="agent", provider=name, context=200_000), ModelInfo(id="fast", provider=name)]
 
     async def list_models(self):
@@ -56,6 +64,19 @@ class FakeProvider:
         return next((m for m in self.models if m.id == model), ModelInfo(id=model, provider=self.name))
 
     async def chat(self, model, system, messages, tools=None, on_delta=None, max_tokens=0, effort="high"):
+        from ely import trust
+
+        if system == [trust.JUDGE_SYSTEM]:
+            prompt = messages[-1]["content"]
+            self.judged.append(prompt)
+            self.judge_models.append(model)
+            res = (self.judge or default_judge)(prompt)
+            if asyncio.iscoroutine(res):
+                res = await res
+            if isinstance(res, Exception):
+                raise res
+            return LLMResponse(text=res if isinstance(res, str) else json.dumps(res, ensure_ascii=False),
+                               model=f"{self.name}:{model}")
         self.calls.append({"model": model, "system": system, "messages": messages, "tools": [t["name"] for t in tools or []],
                            "effort": effort})
         res = self.script(model=model, system=system, messages=messages, tools=tools or [])
@@ -73,6 +94,29 @@ class FakeProvider:
 
     async def embed(self, model, texts):
         raise LLMError("pas d'embeddings", kind="not_found")
+
+
+def default_judge(prompt: str) -> dict:
+    """Juge simulé par défaut : cite la dernière demande de la personne."""
+    from ely import trust
+
+    said = [line[len(trust.PERSON):] for line in prompt.splitlines() if line.startswith(trust.PERSON)]
+    if said:
+        return {"verdict": "couvert", "citation": said[-1], "raison": "demandé"}
+    return {"verdict": "demander", "citation": "", "raison": "rien de demandé"}
+
+
+@pytest.fixture(autouse=True)
+def _trust(request, monkeypatch):
+    """Hors des tests marqués « trust », le contrôle des actions laisse tout passer : ces tests portent sur autre chose."""
+    if request.node.get_closest_marker("trust"):
+        return
+    from ely import trust
+
+    async def allow(ctx, t, args):
+        return trust.Gate()
+
+    monkeypatch.setattr(trust, "gate", allow)
 
 
 def call(_tool: str, **args) -> LLMResponse:

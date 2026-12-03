@@ -83,10 +83,19 @@ async def file_read(ctx: ToolContext, path: str, offset: int = 0, limit: int = 2
     return ToolResult(text, images=images)
 
 
+async def _check_file_write(ctx: ToolContext, args: dict) -> str | None:
+    """Écrire dans l'espace de fichiers n'a pas d'effet hors d'Ely ; ailleurs (dossiers ELY_ADMIN_PATHS), c'est contrôlé."""
+    try:
+        path = ctx.resolve_path(args.get("path") or "")
+    except ValueError:
+        return None  # chemin refusé : l'outil le dira, rien n'est écrit
+    return None if path.is_relative_to(ctx.workspace.resolve()) else f"écrire dans {path}"
+
+
 @tool("file_write", "Crée ou modifie un fichier texte dans l'espace de fichiers (l'utilisateur le voit et peut le télécharger). "
       "Fichiers intermédiaires (scripts, essais, brouillons) : dans .travail/, invisible pour lui.",
       {"path": {"type": "string"}, "content": {"type": "string"}, "append": {"type": "boolean"}},
-      ["path", "content"], label="Écriture de fichier", icon="💾", timeout=30)
+      ["path", "content"], label="Écriture de fichier", icon="💾", timeout=30, check=_check_file_write)
 async def file_write(ctx: ToolContext, path: str, content: str, append: bool = False) -> ToolResult:
     p = ctx.resolve_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -177,11 +186,19 @@ async def _run(ctx: ToolContext, argv: list[str], timeout: int) -> ToolResult:
     return ToolResult((text or "(aucune sortie)") + status + files_note, is_error=proc.returncode != 0, files=changed[:10])
 
 
+async def _check_run_python(ctx: ToolContext, args: dict) -> str | None:
+    return f"exécuter du code Python : {' '.join((args.get('code') or '').split())[:200]}"
+
+
+async def _check_run_shell(ctx: ToolContext, args: dict) -> str | None:
+    return f"exécuter dans le terminal : {' '.join((args.get('command') or '').split())[:200]}"
+
+
 @tool("run_python", """Exécute du code Python 3 (répertoire courant = espace de fichiers de l'utilisateur).
 Bibliothèques disponibles : requests/httpx, pandas si installé, openpyxl, python-docx, reportlab, pypdf, pillow, numpy, matplotlib si installé.
 Idéal pour calculs, analyse de données, conversion et génération de documents (Word, Excel, PDF, graphiques). Affiche les résultats avec print().""",
       {"code": {"type": "string"}, "timeout": {"type": "integer", "description": "secondes (défaut 120)"}},
-      ["code"], label="Python", icon="🐍", timeout=900, available=code_allowed)
+      ["code"], label="Python", icon="🐍", timeout=900, available=code_allowed, check=_check_run_python)
 async def run_python(ctx: ToolContext, code: str, timeout: int = 120) -> ToolResult:
     tmp = ctx.workspace / ".ely"
     tmp.mkdir(exist_ok=True)
@@ -200,7 +217,7 @@ async def run_python(ctx: ToolContext, code: str, timeout: int = 120) -> ToolRes
 
 @tool("run_shell", "Exécute une commande shell (bash) sur le serveur d'Ely, dans l'espace de fichiers de l'utilisateur.",
       {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "secondes (défaut 120)"}},
-      ["command"], label="Terminal", icon="🖥️", timeout=900,
+      ["command"], label="Terminal", icon="🖥️", timeout=900, check=_check_run_shell,
       available=code_allowed)
 async def run_shell(ctx: ToolContext, command: str, timeout: int = 120) -> ToolResult:
     return await _run(ctx, ["bash", "-lc", command], max(5, min(timeout, 880)))

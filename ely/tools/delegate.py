@@ -10,7 +10,7 @@ from . import ToolContext, ToolResult, tool
 (ex. comparer 5 fournisseurs, rechercher plusieurs sujets, vérifier plusieurs sites). Chaque sous-tâche doit être
 autonome et précise (inclure le contexte nécessaire). Tu reçois leurs rapports.""",
       {"tasks": {"type": "array", "items": {"type": "string"}}, "context": {"type": "string", "description": "Contexte commun"}},
-      ["tasks"], label="Sous-agents", icon="🧩", timeout=3600, subagent=False)
+      ["tasks"], label="Sous-agents", icon="🧩", timeout=3600, subagent=False, check=False)
 async def delegate(ctx: ToolContext, tasks: list[str], context: str = "") -> ToolResult:
     from ..agent.loop import run_subagent
 

@@ -49,6 +49,24 @@ def _fmt_event(e: dict) -> str:
     return f"[{e['id']}] {e['start'][:16].replace('T', ' ')} → {e['end'][11:16] or e['end'][:10]} : {e['title']}{extra}{who}"
 
 
+async def _check_calendar_add(ctx: ToolContext, args: dict) -> str | None:
+    out = f"ajouter à l'agenda « {args.get('title')} » le {args.get('start')}"
+    return out + (f" et inviter {', '.join(args['attendees'])}" if args.get("attendees") else "")
+
+
+async def _check_calendar_update(ctx: ToolContext, args: dict) -> str | None:
+    eid = str(args.get("id"))
+    row = db.one("SELECT title FROM events WHERE user_id = ? AND (CAST(id AS TEXT) = ? OR uid = ?)", (ctx.user_id, eid, eid))
+    out = f"{'supprimer' if args.get('delete') else 'modifier'} l'événement {eid}"
+    return out + (f" « {row['title']} »" if row else "")
+
+
+async def _check_contacts_save(ctx: ToolContext, args: dict) -> str | None:
+    if args.get("id"):
+        return f"modifier le contact {args['id']}" + (f" : {args['name']}" if args.get("name") else "")
+    return f"enregistrer le contact {args.get('name') or ''}".strip()
+
+
 @tool("calendar_list", "Liste les événements de l'agenda sur une période (par défaut : les 7 prochains jours).",
       {"start": {"type": "string", "description": "Début ISO (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM)"},
        "end": {"type": "string", "description": "Fin ISO"}, "query": {"type": "string", "description": "Filtre texte"}},
@@ -79,7 +97,7 @@ async def calendar_list(ctx: ToolContext, start: str = "", end: str = "", query:
        "all_day": {"type": "boolean"}, "location": {"type": "string"}, "description": {"type": "string"},
        "attendees": {"type": "array", "items": {"type": "string"}, "description": "E-mails des invités"},
        "reminder_minutes": {"type": "integer", "description": "Rappel N minutes avant (défaut 30)"}},
-      ["title", "start"], label="Ajout agenda", icon="🗓️", timeout=60)
+      ["title", "start"], label="Ajout agenda", icon="🗓️", timeout=60, check=_check_calendar_add)
 async def calendar_add(ctx: ToolContext, title: str, start: str, end: str = "", all_day: bool = False, location: str = "",
                        description: str = "", attendees: list[str] | None = None, reminder_minutes: int = 30) -> ToolResult:
     tz = user_tz(ctx.user)
@@ -103,7 +121,7 @@ async def calendar_add(ctx: ToolContext, title: str, start: str, end: str = "", 
 @tool("calendar_update", "Modifie ou supprime (delete=true) un événement de l'agenda.",
       {"id": {"type": "string"}, "title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"},
        "location": {"type": "string"}, "description": {"type": "string"}, "delete": {"type": "boolean"}},
-      ["id"], label="Modification agenda", icon="🗓️", timeout=60)
+      ["id"], label="Modification agenda", icon="🗓️", timeout=60, check=_check_calendar_update)
 async def calendar_update(ctx: ToolContext, id: str, delete: bool = False, **fields) -> ToolResult:
     tz = user_tz(ctx.user)
     fields = {k: v for k, v in fields.items() if v not in (None, "")}
@@ -164,7 +182,7 @@ async def contacts_search(ctx: ToolContext, query: str) -> ToolResult:
       {"id": {"type": "string", "description": "Pour une mise à jour"}, "name": {"type": "string"}, "email": {"type": "string"},
        "phone": {"type": "string"}, "company": {"type": "string"}, "address": {"type": "string"},
        "birthday": {"type": "string", "description": "AAAA-MM-JJ"}, "notes": {"type": "string"}},
-      [], label="Enregistrement contact", icon="📇", timeout=60)
+      [], label="Enregistrement contact", icon="📇", timeout=60, check=_check_contacts_save)
 async def contacts_save(ctx: ToolContext, id: str = "", **fields) -> ToolResult:
     fields = {k: v for k, v in fields.items() if v not in (None, "")}
     if not id and not fields.get("name"):
