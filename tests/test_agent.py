@@ -1225,6 +1225,36 @@ async def test_action_log_strips_external_wrapper_and_keeps_email_body(fake, use
     assert "⟦contenu externe" not in log_text and "⟦fin du contenu externe⟧" not in log_text
 
 
+async def test_action_log_preserves_early_gmail_search_evidence_after_long_run(fake, user):
+    """Run 486 : la première recherche spam était perdue après 88 captures du navigateur."""
+    from ely.agent import loop
+
+    def snapshot(query, count, last=False):
+        return (f"Page : Résultats de recherche - Gmail\n"
+                f"URL : https://mail.google.com/mail/u/0/#search/{query}\n"
+                "## Texte visible\n" + "navigation\n" * 80 +
+                f"{count}\nsur\n{count}\n" +
+                ('[99] bouton "Résultats suivants" désactivé\n' if last else ''))
+
+    history = [{"role": "tool", "name": "browser", "tool_call_id": "first", "content": snapshot("in%3Aspam", 3, True)}]
+    history.extend({"role": "tool", "name": "browser", "tool_call_id": f"middle{i}", "content": snapshot("category%3Aupdates", 80)} for i in range(90))
+    history.append({"role": "tool", "name": "browser", "tool_call_id": "last", "content": snapshot("in%3Aspam", 4, True)})
+    log_text = loop.action_log(history, limit_chars=4000)
+    assert "in%3Aspam : 3/3 ; dernière page confirmée" in log_text
+    assert "in%3Aspam : 4/4 ; dernière page confirmée" in log_text
+    assert "category%3Aupdates : 80/80 ; pagination non confirmée" in log_text
+    assert len(log_text) <= 4000
+
+
+async def test_action_log_does_not_infer_gmail_pagination_from_count(fake, user):
+    from ely.agent import loop
+
+    history = [{"role": "tool", "name": "browser", "tool_call_id": "one", "content":
+                "URL : https://mail.google.com/mail/u/0/#search/in%3Aspam\n"
+                "1\nsur\n1\n"}]
+    assert "pagination non confirmée" in loop.action_log(history)
+
+
 async def test_verify_receives_known_memories_from_dynamic_prompt(fake, user):
     """Tâche 441 : le contrôleur reçoit les souvenirs déjà injectés dans le contexte de l'agent afin de ne pas exiger
     de revérifier un document déjà marqué traité."""

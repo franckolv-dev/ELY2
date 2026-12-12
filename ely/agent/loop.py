@@ -177,6 +177,39 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
     if len(text) > limit_chars:
         recent = len(lines) - 8
         text = "\n".join(short if short and i < recent else medium for i, (_, medium, short) in enumerate(lines))
+    # Les captures Gmail commencent par un long bandeau de navigation. Dans une tâche de tri
+    # (run 486 : 88 appels), l'abrègement à 100 caractères effaçait le compteur et la dernière
+    # page des premières recherches : le contrôleur ne voyait plus les preuves pourtant recueillies.
+    # Garder un index borné des PREMIERS et DERNIERS états de chaque recherche, sans inventer
+    # d'exhaustivité si le navigateur n'a pas montré la pagination.
+    gmail: dict[str, list[str]] = {}
+    for m in history:
+        if m.get("role") != "tool" or m.get("name") != "browser" or m.get("is_error"):
+            continue
+        content = m.get("content") or ""
+        url_match = re.search(r"(?m)^URL : (https://mail\.google\.com/[^\s]+)", content)
+        if not url_match:
+            continue
+        url = url_match.group(1)
+        key = url.split("/#", 1)[-1][:130]
+        count = re.search(r"(?m)^\s*(\d+)\s*\n\s*sur\s*\n\s*(\d+|un grand nombre)\s*$", content)
+        empty = "Aucun message ne correspond à votre recherche" in content or "OK, aucun spam" in content
+        if not count and not empty and not (key.startswith("search/") or key == "spam"):
+            continue
+        page = "dernière page confirmée" if re.search(
+            r"(?i)Résultats suivants[^\n]{0,100}(?:désactivé|disabled)|(?:désactivé|disabled)[^\n]{0,100}Résultats suivants", content
+        ) else "pagination non confirmée"
+        state = f"{count.group(1)}/{count.group(2)}" if count else ("aucun résultat affiché" if empty else "compteur non affiché")
+        entry = f"{key} : {state} ; {page}"
+        items = gmail.setdefault(key, [])
+        if not items or items[-1] != entry:
+            items.append(entry)
+    if gmail:
+        evidence = "\nPreuves Gmail (premier/dernier état observé ; pas un inventaire des messages) :\n" + "\n".join(
+            f"- {item}" for items in gmail.values() for item in (items[:1] + items[-1:] if len(items) > 1 else items)
+        )
+        evidence = evidence[:3000]
+        text = text[-max(0, limit_chars - len(evidence)):] + evidence
     return text[-limit_chars:] if len(text) > limit_chars else (text or "(aucune action)")
 
 
