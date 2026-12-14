@@ -1225,6 +1225,35 @@ async def test_action_log_strips_external_wrapper_and_keeps_email_body(fake, use
     assert "⟦contenu externe" not in log_text and "⟦fin du contenu externe⟧" not in log_text
 
 
+def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
+    """Routine #5 : le contrôleur ne voyait pas URL/heure après les lignes Gmail (>1000 caractères)."""
+    from ely.agent import loop
+    from ely.tools import EXTERNAL_END, EXTERNAL_START
+
+    result = ("Résultat : {'rows': [{'id': '1a229428f14c552e', 'subject': 'Digiposte', "
+              "'excerpt': '" + "contenu " * 100 + "'}, "
+              "{'id': '1a18d3341ab55de8', 'subject': 'Digiposte'}], "
+              "'counts': ['1–2 sur 2'], 'buttons': [{'label': 'Résultats suivants', "
+              "'ariaDisabled': 'true'}], 'time': '2026-12-13T11:15:35Z', "
+              "'url': 'https://mail.google.com/mail/u/0/#search/in%3Aanywhere'}")
+    assert result.index("'url':") > 1000
+    history = [
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "name": "browser", "arguments": {"action": "eval", "js": "extract Gmail rows"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "browser",
+         "content": f"{EXTERNAL_START.format(name='browser')}\n{result}\n{EXTERNAL_END}"},
+    ]
+    log = loop.action_log(history)
+    assert "'url': 'https://mail.google.com" in log
+    assert "'time': '2026-12-13T11:15:35Z'" in log
+    assert "'ariaDisabled': 'true'" in log
+    assert "⟦contenu externe" not in log
+
+    # Les autres lectures navigateur gardent leur plafond : pas de gros transfert au contrôleur.
+    history[0]["tool_calls"][0]["arguments"]["action"] = "snapshot"
+    assert "'url': 'https://mail.google.com" not in loop.action_log(history)
+
+
 async def test_verify_receives_known_memories_from_dynamic_prompt(fake, user):
     """Tâche 441 : le contrôleur reçoit les souvenirs déjà injectés dans le contexte de l'agent afin de ne pas exiger
     de revérifier un document déjà marqué traité."""
