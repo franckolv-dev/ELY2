@@ -252,7 +252,8 @@ def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
         return SHALLOW
     if PLACEHOLDER.search(answer or "") and not any(FICTIVE in str(n) for n in noted):
         return FICTIVE
-    if scheduled and NOTIFY_WANTED.search(objective) and not has_notified(history) and not any(NO_NOTIFY in str(n) for n in noted):
+    if scheduled and NOTIFY_WANTED.search(objective) and not ("compte rendu interne" in objective.lower() and NO_NOTIFY_DIRECTIVE.search(objective)) \
+            and not has_notified(history) and not any(NO_NOTIFY in str(n) for n in noted):
         return NO_NOTIFY
     return ""
 
@@ -302,6 +303,34 @@ def nothing_asked(objective: str, missing: str) -> bool:
     if AGENT_TODO.search(missing):
         return False
     return bool(NO_ACTION_ASKED.search(missing)) or (objective.startswith("[Tâche planifiée") and bool(NOTHING_NEW.search(missing)))
+
+
+# Certaines routines demandent explicitement un bilan interne sans envoi. Le contrôleur a pourtant réclamé notify
+# après deux bilans de nettoyage Gmail (tâches 519 et 522), alors que cela aurait envoyé un message non sollicité.
+NOTIFY_ONLY_REFUSAL = re.compile(
+    r"^(?:aucune notification n['’]a [ée]t[ée] envoy[ée]e|(?:le )?compte rendu n['’]a pas [ée]t[ée] envoy[ée]"
+    r"|il faut envoyer (?:le )?(?:bilan|compte rendu))[^.!?\n]*\b(?:notify|notification|telegram)\b[.!?]?\s*$",
+    re.I | re.S,
+)
+NO_NOTIFY_DIRECTIVE = re.compile(r"\bne\s+pas\s+(?:appeler|utiliser|envoyer)\s+(?:de\s+)?(?:notify|notification)\b"
+                                  r"|\bsans\s+(?:notify|notification)\b", re.I)
+NO_URGENCY = re.compile(r"\b(?:aucune|pas d['’])\s+urgence\b", re.I)
+
+
+def forbidden_notification_only(objective: str, answer: str, missing: str) -> bool:
+    """Écarte uniquement un refus exigeant l'envoi que la demande interdit explicitement.
+
+    Une exception d'urgence ne peut être ignorée que si l'agent a dit qu'il n'y en avait pas.
+    Les autres manques (preuve d'inventaire, facture non classée…) restent des refus.
+    """
+    if not ("compte rendu interne" in objective.lower() and NO_NOTIFY_DIRECTIVE.search(objective)
+            and NOTIFY_ONLY_REFUSAL.search(missing.strip())):
+        return False
+    # Un refus composé ne se neutralise jamais : il peut signaler une véritable action manquante.
+    if re.search(r"\b(?:et|mais|également|aussi|de plus|par ailleurs|facture|drive|pdf|inventaire|"
+                 r"relev[ée]|cat[ée]gorie|spam|corbeille|archivage|tri|traitement|pagination|libell[ée])\b", missing, re.I):
+        return False
+    return "urgence" not in objective.lower() or bool(NO_URGENCY.search(answer))
 
 
 def has_notified(history: list[dict]) -> bool:
@@ -400,6 +429,8 @@ Règles :
 - Ne jamais exiger plus que la demande : ni achat, panier, parcours de commande, création de compte sur un site, saisie
   de données personnelles ou paiement que l'utilisateur n'a pas demandés expressément. Une recherche ou comparaison de
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
+- Une consigne explicite « compte rendu interne uniquement ; ne pas appeler notify/Telegram » prime sur toute habitude
+  de notifier les tâches planifiées : ne réclame jamais notify pour ce bilan sans preuve d'une urgence visée par la demande.
 - Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
   que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
@@ -417,7 +448,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             done, missing = read_verdict(raw)
             missing = missing[:600]
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
-                             or nothing_asked(objective, missing)):
+                             or nothing_asked(objective, missing) or forbidden_notification_only(objective, answer, missing)):
                 return True, ""
             return done, missing
         except TimeoutError:

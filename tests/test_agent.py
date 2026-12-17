@@ -913,6 +913,31 @@ async def test_refusal_that_only_asks_for_the_google_reconnection_already_report
     assert done is False and "Promotions" in missing
 
 
+async def test_explicit_internal_report_does_not_trigger_notification(fake, user):
+    """Run 522: a mistaken notification-only verdict must not override 'internal report only'."""
+    from ely.agent import loop
+
+    verdict = {"missing": "Aucune notification n'a été envoyée alors que le bilan doit être envoyé via notify."}
+    fake.script = lambda model, system, messages, tools: json.dumps({"done": False, **verdict}, ensure_ascii=False)
+    objective = ("[Tâche planifiée #2] RENDU : compte rendu interne uniquement ; ne PAS appeler notify/Telegram "
+                 "pour ce bilan, sauf urgence personnelle vérifiée exigeant une action immédiate.")
+    answer = "Bilan interne : rien à classer, aucune urgence personnelle vérifiée."
+    history = [{"role": "user", "content": objective},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "browser", "arguments": {"action": "snapshot"}}]},
+               {"role": "tool", "tool_call_id": "c1", "name": "browser", "content": "Gmail : aucun élément urgent."}]
+    assert await loop.verify(objective, history, answer, user["id"]) == (True, "")
+
+    # Le refus qui signale aussi une action manquante reste valide.
+    verdict["missing"] = "Aucune notification n'a été envoyée et le PDF de facture n'est pas archivé dans Drive."
+    assert await loop.verify(objective, history, answer, user["id"]) == (False, verdict["missing"])
+    verdict["missing"] = "Aucune notification n'a été envoyée alors que le bilan doit être envoyé via notify."
+    # Sans confirmation d'absence d'urgence, l'exception de notification reste à évaluer.
+    assert await loop.verify(objective, history, "Urgence personnelle constatée.", user["id"]) == (False, verdict["missing"])
+    # Une routine qui demande vraiment notify doit toujours l'envoyer.
+    send_objective = "[Tâche planifiée #1] Envoie le compte rendu sur Telegram via notify."
+    assert await loop.verify(send_objective, history, answer, user["id"]) == (False, loop.NO_NOTIFY)
+
+
 async def test_routine_already_notified_is_relaunched_only_once_by_the_controller(fake, user):
     """Tâche 341 : résumé matinal envoyé sur Telegram, une relance utile (veille Hugging Face), puis deux refus erronés
     du petit contrôleur (sections « manquantes » pourtant présentes, rapport « en cours » déjà livré)."""
