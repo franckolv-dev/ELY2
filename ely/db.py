@@ -213,6 +213,25 @@ CREATE TABLE IF NOT EXISTS improvements (
     status TEXT DEFAULT 'applied',
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS action_checks (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER,
+    user_id INTEGER,
+    conversation_id INTEGER,
+    tool_call_id TEXT DEFAULT '',
+    tool TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    description TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    citation TEXT DEFAULT '',
+    reason TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    ms INTEGER DEFAULT 0,
+    answer_id INTEGER,
+    used INTEGER DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_checks_run ON action_checks(run_id, signature);
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

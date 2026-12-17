@@ -57,6 +57,31 @@ async def test_vault_placeholder_is_only_filled_in_a_password_field_of_the_regis
         vault.fill(uid, "[coffre:Impots]", "https://www.impots.gouv.fr/", secret_field=True)
 
 
+async def test_outlook_vault_allows_only_official_microsoft_sso(user):
+    ctx = _ctx(user)
+    await _save(ctx, service="Outlook mail", url="https://outlook.office.com/mail/")
+    uid = user["id"]
+    assert vault.fill(uid, "[coffre:Outlook mail]", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+                      secret_field=True) == SECRET
+    assert vault.fill(uid, "[coffre:Outlook mail]", "https://outlook.office.com/mail/",
+                      secret_field=True) == SECRET
+    for url, field in [
+        ("https://login.microsoftonline.com.evil.example/login", True),
+        ("https://evil-login.microsoftonline.com/login", True),
+        ("http://login.microsoftonline.com/login", True),
+        ("https://login.microsoftonline.com:8443/login", True),
+        ("https://login.microsoftonline.com/login", False),
+    ]:
+        with pytest.raises(ValueError):
+            vault.fill(uid, "[coffre:Outlook mail]", url, secret_field=field)
+    await _save(ctx, service="Doctolib")
+    with pytest.raises(ValueError):
+        vault.fill(uid, "[coffre:Doctolib]", "https://login.microsoftonline.com/login", secret_field=True)
+    await _save(ctx, service="Outlook mail", url="https://evil.example/login")
+    with pytest.raises(ValueError):
+        vault.fill(uid, "[coffre:Outlook mail]", "https://login.microsoftonline.com/login", secret_field=True)
+
+
 async def test_vault_placeholder_needs_a_registered_address(user):
     await _save(_ctx(user), service="Free", url="")
     with pytest.raises(ValueError, match="adresse"):

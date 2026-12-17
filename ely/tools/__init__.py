@@ -97,6 +97,9 @@ class Tool:
     source: str = "core"
     untrusted: bool = False  # renvoie du contenu écrit par des tiers (web, e-mails, fichiers reçus) : encadré
     effects: bool = True  # agit (envoi, clic, écriture…) : passé son délai, son résultat est incertain, pas un échec
+    # contrôle des actions (ely/trust.py) : None = contrôlé avec une description générique ; fonction async
+    # (ctx, args) -> description de l'appel, ou None s'il ne fait que lire ; False = exempté
+    check: Callable[[ToolContext, dict], Awaitable[str | None]] | bool | None = None
 
     def schema(self) -> dict:
         return {"name": self.name, "description": self.description, "parameters": self.parameters}
@@ -108,8 +111,9 @@ TOOLS: dict[str, Tool] = {}
 def tool(name: str, description: str, params: dict | None = None, required: list[str] | None = None, *,
          label: str = "", icon: str = "⚙️", timeout: float = 300, admin_only: bool = False,
          available: Callable[[ToolContext], bool] | None = None, subagent: bool = True, source: str = "core",
-         untrusted: bool = False, effects: bool = True):
-    """Déclare un outil. `params` : propriétés JSON Schema ; `required` : noms obligatoires."""
+         untrusted: bool = False, effects: bool = True,
+         check: Callable[[ToolContext, dict], Awaitable[str | None]] | bool | None = None):
+    """Déclare un outil. `params` : propriétés JSON Schema ; `required` : noms obligatoires ; `check` : voir Tool."""
     params = params or {}
 
     def deco(func):
@@ -117,7 +121,7 @@ def tool(name: str, description: str, params: dict | None = None, required: list
         TOOLS[name] = Tool(name=name, description=description.strip(), parameters=schema, func=func,
                            label=label or name, icon=icon, timeout=timeout, admin_only=admin_only,
                            available=available, subagent=subagent, source=source, untrusted=untrusted,
-                           effects=effects)
+                           effects=effects, check=check)
         return func
 
     return deco
@@ -231,6 +235,12 @@ async def execute(ctx: ToolContext, name: str, args: dict) -> ToolResult:
     missing = [r for r in t.parameters.get("required", []) if r not in clean or clean[r] in ("", [])]
     if missing:
         return ToolResult(f"Paramètre(s) obligatoire(s) manquant(s) : {', '.join(missing)}", is_error=True)
+    from .. import trust
+
+    # contrôle des actions : hors du délai de l'outil, la personne peut mettre des heures à répondre
+    g = await trust.gate(ctx, t, clean)
+    if g.refusal:
+        return g.refusal
     started = time.monotonic()
     ok, err = True, ""
     try:
@@ -257,6 +267,8 @@ async def execute(ctx: ToolContext, name: str, args: dict) -> ToolResult:
     res.content = spill(ctx, name, res.content or "(aucune sortie)")
     if t.untrusted:
         res.content = fence(name, res.content)
+    if g.note:  # en fin d'une erreur : « Résultat incertain » doit rester en tête (agent/loop.py, uncertain_calls)
+        res.content = f"{res.content}\n{g.note}" if res.is_error else f"{g.note}\n{res.content}"
     try:
         from ..vault import passwords
 

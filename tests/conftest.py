@@ -31,11 +31,16 @@ os.environ["ELY_ADMIN_INTERNAL_HOSTS"] = "127.0.0.1,localhost"
 _config.settings.__init__()
 
 import asyncio  # noqa: E402
+import json  # noqa: E402
 from typing import Callable  # noqa: E402
 
 import pytest  # noqa: E402
 
 from ely.llm.base import LLMError, LLMResponse, ModelInfo, ToolCall  # noqa: E402
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "trust: contrôle des actions réel (les autres tests le contournent)")
 
 
 class FakeProvider:
@@ -47,6 +52,9 @@ class FakeProvider:
         self.name = name
         self.script: Callable | None = None
         self.calls: list[dict] = []
+        self.judge: Callable | None = None  # juge du contrôle des actions ; par défaut default_judge
+        self.judged: list[str] = []  # prompts reçus par le juge
+        self.judge_models: list[str] = []
         self.models = [ModelInfo(id="agent", provider=name, context=200_000), ModelInfo(id="fast", provider=name)]
 
     async def list_models(self):
@@ -56,6 +64,19 @@ class FakeProvider:
         return next((m for m in self.models if m.id == model), ModelInfo(id=model, provider=self.name))
 
     async def chat(self, model, system, messages, tools=None, on_delta=None, max_tokens=0, effort="high"):
+        from ely import trust
+
+        if system == [trust.JUDGE_SYSTEM]:
+            prompt = messages[-1]["content"]
+            self.judged.append(prompt)
+            self.judge_models.append(model)
+            res = (self.judge or default_judge)(prompt)
+            if asyncio.iscoroutine(res):
+                res = await res
+            if isinstance(res, Exception):
+                raise res
+            return LLMResponse(text=res if isinstance(res, str) else json.dumps(res, ensure_ascii=False),
+                               model=f"{self.name}:{model}")
         self.calls.append({"model": model, "system": system, "messages": messages, "tools": [t["name"] for t in tools or []],
                            "effort": effort})
         res = self.script(model=model, system=system, messages=messages, tools=tools or [])
@@ -73,6 +94,29 @@ class FakeProvider:
 
     async def embed(self, model, texts):
         raise LLMError("pas d'embeddings", kind="not_found")
+
+
+def default_judge(prompt: str) -> dict:
+    """Juge simulé par défaut : cite la dernière demande de la personne."""
+    from ely import trust
+
+    said = [line[len(trust.PERSON):] for line in prompt.splitlines() if line.startswith(trust.PERSON)]
+    if said:
+        return {"verdict": "couvert", "citation": said[-1], "raison": "demandé"}
+    return {"verdict": "demander", "citation": "", "raison": "rien de demandé"}
+
+
+@pytest.fixture(autouse=True)
+def _trust(request, monkeypatch):
+    """Hors des tests marqués « trust », le contrôle des actions laisse tout passer : ces tests portent sur autre chose."""
+    if request.node.get_closest_marker("trust"):
+        return
+    from ely import trust
+
+    async def allow(ctx, t, args):
+        return trust.Gate()
+
+    monkeypatch.setattr(trust, "gate", allow)
 
 
 def call(_tool: str, **args) -> LLMResponse:
@@ -101,6 +145,91 @@ def fake():
     for role, val in {"main": "fake:agent", "fast": "fake:fast", "local": "fake:fast", "embed": "", "strong": "", "fallbacks": ""}.items():
         db.set_setting(f"model_{role}", val or "auto")
     yield prov
+
+
+@pytest.fixture
+def setup_env(tmp_path, monkeypatch):
+    """.env temporaire (absent au départ) et registre vide : rien de la machine ni des autres tests."""
+    from ely import config
+    from ely.db import db
+    from ely.llm import chatgpt_provider, registry
+    from ely.llm.registry import ROLES
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "_STAMP", config._STAMP)  # sinon le vrai .env passerait pour modifié et serait relu
+    monkeypatch.setattr(config, "_BOOT_ENV", config._BOOT_ENV - {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    chatgpt_provider.disconnect()
+    for role in (*ROLES, "fallbacks"):
+        db.set_setting(f"model_{role}", "auto")
+    db.run("DELETE FROM usage")
+    registry.build_providers()
+    registry.catalog, registry.status, registry.refreshed_at, registry.stalled = {}, {}, 0, {}
+    yield path
+    for k in config._FROM_FILE:
+        os.environ.pop(k, None)
+    config._FROM_FILE = set()
+    config.settings.__init__()
+    registry.build_providers()
+
+
+@pytest.fixture
+async def fake_vendor(monkeypatch):
+    """Faux fournisseurs de modèles : un compatible OpenAI (/openai/v1, clé « good-key ») et Anthropic (/anthropic,
+    qui refuse toute clé), et OpenRouter, dont la liste des modèles est publique. state["quota"] = True : le compte n'a
+    plus de crédit ; state["delay"] : secondes avant la réponse du modèle."""
+    import socket
+    from types import SimpleNamespace
+
+    import uvicorn
+    from fastapi import FastAPI, Header
+    from fastapi.responses import JSONResponse, Response
+
+    app, state = FastAPI(), {"good": "good-key", "quota": False, "delay": 0}
+
+    @app.get("/openai/v1/models")
+    def models(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "Incorrect API key provided"}}, 401)
+        return {"data": [{"id": "gpt-5"}]}
+
+    @app.post("/openai/v1/chat/completions")
+    async def completions():
+        await asyncio.sleep(state["delay"])
+        if state["quota"]:
+            return JSONResponse({"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}, 429)
+        return Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', media_type="text/event-stream")
+
+    @app.get("/openrouter/v1/models")
+    def openrouter_models():  # publique chez OpenRouter : n'importe quelle clé y est acceptée
+        return {"data": [{"id": "anthropic/claude-opus-5"}]}
+
+    @app.get("/openrouter/v1/key")
+    def openrouter_key(authorization: str = Header("")):
+        if authorization != f"Bearer {state['good']}":
+            return JSONResponse({"error": {"message": "No auth credentials found", "code": 401}}, 401)
+        return {"data": {"label": "test"}}
+
+    @app.get("/anthropic/v1/models")
+    def anthropic_models():
+        return JSONResponse({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}, 401)
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="off", log_level="error"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    url = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("OPENAI_BASE_URL", f"{url}/openai/v1")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"{url}/anthropic")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", f"{url}/openrouter/v1")
+    yield SimpleNamespace(url=url, state=state)
+    server.should_exit = True
+    await task
 
 
 @pytest.fixture

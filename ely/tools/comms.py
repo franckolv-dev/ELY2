@@ -79,6 +79,33 @@ def _build(ctx: ToolContext, to: str, subject: str, body: str, cc: str = "", bcc
     return msg
 
 
+async def _check_email_send(ctx: ToolContext, args: dict) -> str | None:
+    if args.get("draft"):
+        return None
+    dest = args.get("to") or (f"l'expéditeur de l'e-mail {args['reply_to_id']}" if args.get("reply_to_id")
+                              else "(destinataire non précisé)")
+    out = f"envoyer un e-mail à {dest}"
+    if args.get("cc"):
+        out += f", copie à {args['cc']}"
+    if args.get("bcc"):
+        out += f", copie cachée à {args['bcc']}"
+    out += f" (objet : « {args.get('subject') or ''} »)"
+    if args.get("attachments"):
+        out += f", avec {len(args['attachments'])} pièce(s) jointe(s)"
+    return out
+
+
+MANAGE_CHECK = {"trash": "mettre {n} e-mail(s) à la corbeille", "archive": "archiver {n} e-mail(s)",
+                "label": "classer {n} e-mail(s) sous « {label} »", "read": "marquer {n} e-mail(s) comme lu(s)",
+                "unread": "marquer {n} e-mail(s) comme non lu(s)"}
+
+
+async def _check_email_manage(ctx: ToolContext, args: dict) -> str | None:
+    out = MANAGE_CHECK.get(args.get("action"), "trier {n} e-mail(s)").format(n=len(args.get("ids") or []),
+                                                                              label=args.get("label") or "")
+    return out + (", messages de correspondants compris" if args.get("include_correspondents") else "")
+
+
 @tool("email_send", """Envoie un e-mail depuis la boîte de l'utilisateur (ou l'enregistre en brouillon avec draft=true).
 Pour répondre à un message, passe reply_to_id (id obtenu via email_search) : destinataire et sujet sont alors facultatifs.""",
       {"to": {"type": "string", "description": "Destinataire(s), séparés par des virgules"},
@@ -88,7 +115,7 @@ Pour répondre à un message, passe reply_to_id (id obtenu via email_search) : d
        "html": {"type": "boolean", "description": "Corps en HTML"},
        "draft": {"type": "boolean", "description": "Enregistrer en brouillon au lieu d'envoyer"},
        "reply_to_id": {"type": "string"}},
-      ["body"], label="E-mail", icon="✉️", timeout=90)
+      ["body"], label="E-mail", icon="✉️", timeout=90, check=_check_email_send)
 async def email_send(ctx: ToolContext, body: str, to: str = "", subject: str = "", cc: str = "", bcc: str = "",
                      attachments: list[str] | None = None, html: bool = False, draft: bool = False, reply_to_id: str = "") -> ToolResult:
     backend = _backend(ctx)
@@ -169,7 +196,7 @@ trash laisse en place les messages de correspondants (personnes à qui le compte
        "action": {"type": "string", "enum": list(MANAGED)}, "label": {"type": "string"},
        "include_correspondents": {"type": "boolean",
                                   "description": "trash : true seulement si la personne a demandé de supprimer ces messages précis"}},
-      ["ids", "action"], label="Tri e-mail", icon="🗂️", timeout=120)
+      ["ids", "action"], label="Tri e-mail", icon="🗂️", timeout=120, check=_check_email_manage)
 async def email_manage(ctx: ToolContext, ids: list[str], action: str, label: str = "",
                        include_correspondents: bool = False) -> ToolResult:
     backend = _backend(ctx)

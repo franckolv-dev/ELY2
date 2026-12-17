@@ -5,7 +5,8 @@ import asyncio
 import base64
 import json
 import re
-from urllib.parse import unquote_to_bytes
+from pathlib import Path
+from urllib.parse import unquote_to_bytes, urlparse
 
 from .. import vault
 from ..browser import CONSENT_JS, manager
@@ -81,6 +82,73 @@ async def _emit_frame(ctx: ToolContext, ub, page) -> None:
         pass
 
 
+def _page_key(ctx: ToolContext) -> str:
+    """Page courante de la conversation (elle survit à une réponse utilisateur), jamais de toutes les routines d'un même
+    compte ; les sous-agents gardent leur propre page, dans l'espace de leur conversation parente."""
+    scope = f"conversation-{ctx.conversation_id}" if ctx.conversation_id else f"run-{ctx.run_id}"
+    return f"{scope}:{ctx.extra.get('browser_key', 'main')}"
+
+
+# Ce qu'un clic viserait, lu dans la page pour le dire à la personne (le libellé vient de la page : une donnée)
+ELEMENT_INFO_JS = """e => {
+  const submit = !!e.form && (e.type === 'submit' || e.type === 'image');
+  const editable = e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' &&
+    !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'range', 'color'].includes(e.type));
+  return {tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', editable,
+          label: (e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || '')
+                 .replace(/\\s+/g, ' ').trim().slice(0, 80),
+          href: e.tagName === 'A' ? e.href : '',
+          form_action: submit ? e.form.action : '', form_method: submit ? (e.form.method || 'get').toUpperCase() : ''};
+}"""
+SUBMIT_KEYS = {"", "enter", "return", "numpadenter"}
+# Touches qui ne font que se déplacer dans la page : toutes les autres sont contrôlées (Espace active un bouton,
+# Ctrl+Entrée envoie un e-mail, une lettre déclenche un raccourci du site)
+NAV_KEYS = {"tab", "shift+tab", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "pageup", "pagedown",
+            "home", "end"}
+
+
+async def _check_browser(ctx: ToolContext, args: dict) -> str | None:
+    """Contrôle des actions : cliquer, envoyer un formulaire, téléverser, exécuter du JavaScript. Le reste ne fait que
+    lire ou naviguer."""
+    action = args.get("action")
+    key = (args.get("key") or "").lower()
+    if action not in ("click", "type", "press", "upload", "eval") or (action == "press" and key in NAV_KEYS):
+        return None
+    ref = args.get("ref")
+    site, info, page = "(page illisible)", None, None
+    try:
+        ub = manager.current(ctx.user_id)  # sans en lancer un : sans navigateur ouvert, pas de page à décrire
+        page = ub.pages.get(_page_key(ctx)) if ub else None
+        if page is not None:
+            site = urlparse(page.url).hostname or page.url
+            if action in ("click", "type") and ref is not None:
+                info = await page.evaluate(f"(n) => {{ const e = ({FIND_JS})(n); return e ? ({ELEMENT_INFO_JS})(e) : null; }}",
+                                           str(ref))
+    except Exception:  # page illisible : l'appel reste contrôlé
+        pass
+    if action == "type" and not args.get("submit"):
+        if page is None or (info and info.get("editable")):
+            return None  # saisie dans un champ, ou sans page ouverte (l'élément n'existe pas) : rien ne part
+        action = "click"  # sur un bouton ou un lien, la saisie retombe sur un clic (fill échoue, puis click)
+    if action == "click":
+        if not info:
+            return f"cliquer sur l'élément [{ref}] (introuvable) sur {site}"
+        label = re.sub(r"[«»\"]", "", info.get("label") or "")
+        out = f"cliquer sur « {label} » ({info.get('role') or info.get('tag')}) sur {site}"
+        if info.get("href"):
+            out += f", lien vers {info['href']}"
+        if info.get("form_action"):
+            out += f", formulaire {info['form_method']} vers {info['form_action']}"
+        return out
+    if action == "upload":
+        return f"envoyer le fichier {Path(args.get('text') or '').name} à {site}"
+    if action == "eval":
+        return f"exécuter du JavaScript sur {site}"
+    if action == "press" and key not in SUBMIT_KEYS:
+        return f"appuyer sur la touche {args.get('key')} sur {site}"
+    return f"envoyer le formulaire de {site}"
+
+
 @tool(
     "browser",
     """Navigateur web réel. Extension connectée : le Chrome de l'utilisateur (toutes ses sessions : messagerie, Doctolib…),
@@ -106,7 +174,7 @@ Identifiants : outil credentials. Code de vérification envoyé par e-mail : ouv
         "tab": {"type": "integer", "description": "Index d'onglet (switch_tab)"},
         "js": {"type": "string", "description": "Code JavaScript (eval), renvoie une valeur"},
     },
-    ["action"], label="Navigateur", icon="🌐", timeout=150, untrusted=True,
+    ["action"], label="Navigateur", icon="🌐", timeout=150, untrusted=True, check=_check_browser,
 )
 async def browser(ctx: ToolContext, action: str, **kw) -> ToolResult:
     url = kw.get("url") or ""
@@ -126,11 +194,7 @@ async def _browser(ctx: ToolContext, action: str, url: str = "", ref: int | None
                    submit: bool = False, key: str = "", direction: str = "down", seconds: float = 2,
                    tab: int | None = None, js: str = "", new_tab: bool = False) -> ToolResult:
     ub = await manager.for_user(ctx.user_id)
-    # La page courante appartient à la conversation (elle survit à une réponse
-    # utilisateur), jamais à toutes les routines d'un même compte. Les sous-agents
-    # gardent leur propre page, dans l'espace de leur conversation parente.
-    scope = f"conversation-{ctx.conversation_id}" if ctx.conversation_id else f"run-{ctx.run_id}"
-    page_key = f"{scope}:{ctx.extra.get('browser_key', 'main')}"
+    page_key = _page_key(ctx)
     # active_key et on_frame sont partagés par le navigateur : sérialiser l'action
     # entière, pas seulement les appels utilisant une même page. Le verrou est
     # libéré entre appels d'outils, y compris sur erreur ou annulation.

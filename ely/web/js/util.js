@@ -166,3 +166,10 @@ export function applyTheme(v, save = true) {
   }
   if (save) savePref("ely-theme", v);
 }
+
+// noms lisibles des fournisseurs de modèles
+export const PROVIDERS = {
+  chatgpt: "ChatGPT", anthropic: "Claude", openai: "OpenAI", gemini: "Gemini", mistral: "Mistral", deepseek: "DeepSeek",
+  openrouter: "OpenRouter", groq: "Groq", xai: "Grok", moonshot: "Kimi", qwen: "Qwen", zhipu: "GLM", cerebras: "Cerebras",
+  together: "Together", lmstudio: "LM Studio", ollama: "Ollama", custom: "Perso",
+};

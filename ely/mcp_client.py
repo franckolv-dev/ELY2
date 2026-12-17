@@ -196,13 +196,22 @@ class Manager:
 manager = Manager()
 
 
+async def _check_mcp_servers(ctx: ToolContext, args: dict) -> str | None:
+    if args.get("action") == "add":
+        what = " ".join([args.get("command") or "", *(args.get("args") or [])]).strip() or args.get("url") or ""
+        return f"brancher le serveur MCP {args.get('name')} ({what})"
+    if args.get("action") == "remove":
+        return f"débrancher le serveur MCP {args.get('name')}"
+    return None
+
+
 @tool("mcp_servers", """Gère les serveurs MCP branchés sur Ely (leurs outils deviennent les tiens, préfixés mcp_).
 action=list · add(name, command+args OU url, env?, shared?) · remove(name). Les outils restent réservés à l'administrateur
 sauf shared=true ; un serveur lancé ne reçoit aucune clé d'Ely : lui passer les siennes dans env. Exemples : serveur de fichiers, Home Assistant, Notion, GitHub…""",
       {"action": {"type": "string", "enum": ["list", "add", "remove"]}, "name": {"type": "string"},
        "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}}, "url": {"type": "string"},
        "env": {"type": "object"}, "shared": {"type": "boolean"}},
-      ["action"], label="Extensions MCP", icon="🧩", admin_only=True, timeout=120)
+      ["action"], label="Extensions MCP", icon="🧩", admin_only=True, timeout=120, check=_check_mcp_servers)
 async def mcp_servers(ctx: ToolContext, action: str, name: str = "", command: str = "", args: list[str] | None = None,
                       url: str = "", env: dict | None = None, shared: bool = False) -> ToolResult:
     servers = load_config()
