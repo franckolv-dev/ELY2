@@ -162,7 +162,11 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                 t = TOOLS.get(tc["name"])
                 if t and t.untrusted:
                     clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {clean[:1000]}"
+                    # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
+                    # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
+                    excerpt = (clean[:2400] if tc['name'] == 'browser' and
+                               tc.get('arguments', {}).get('action') == 'eval' else clean[:1000])
+                    full = f"- {tc['name']}({args[:200]}) → {status} : {excerpt}"
                     medium = f"- {tc['name']}({args[:200]}) → {status} : {clean[:350]}"
                     short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
                 else:
