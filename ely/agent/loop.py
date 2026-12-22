@@ -291,10 +291,15 @@ def user_only(missing: str) -> bool:
 
 
 # Refus qui ne réclame rien : lfm3-omni-2b refusait « quel modèle es-tu ? » parce que « la demande ne contient pas
-# d'action » (tâche 361), et une surveillance Digiposte pour « aucun nouveau mail pertinent n'a été trouvé », alors que
-# la routine disait de terminer dans ce cas (tâche 365) : trois relances, puis « je n'ai pas pu confirmer »
-NO_ACTION_ASKED = re.compile(r"\b(?:demande|question)\s+ne\s+(?:contient|comporte|demande|r[ée]clame)\s+(?:pas|aucune)\s+(?:d['’])?action"
-                             r"|\baucune action n['’](?:est|[ée]tait|a [ée]t[ée]) (?:demand[ée]e|requise|n[ée]cessaire)", re.I)
+# d'action » (tâche 361), la routine Gmail #2 pour « La demande ne requiert pas d'action » / « n'exige pas d'action »
+# (tâche 541, 5 refus), et une surveillance Digiposte pour « aucun nouveau mail pertinent n'a été trouvé », alors que
+# la routine disait de terminer dans ce cas (tâche 365).
+NO_ACTION_ASKED = re.compile(
+    r"\b(?:demande|question)\s+(?:ne\s+(?:contient|comporte|demande|r[ée]clame|requiert|n[ée]cessite|exige)"
+    r"|n['’]exige)\s+(?:pas|aucune)\s+(?:d['’])?action"
+    r"|\baucune action n['’](?:est|[ée]tait|a [ée]t[ée]) (?:demand[ée]e|requise|n[ée]cessaire|exig[ée]e)",
+    re.I,
+)
 NOTHING_NEW = re.compile(r"^\W*(?:pas de |aucun(?:e)?s? )(?:[\w'’-]+ ){0,3}?nouve(?:au|l|lle|aux|lles)\b", re.I)
 
 
@@ -356,7 +361,7 @@ def read_verdict(raw: str) -> tuple[bool, str]:
 
 
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
-                 memories: str = "") -> tuple[bool | None, str]:
+                 memories: str = "", relay_on_refusal: bool = False) -> tuple[bool | None, str]:
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
@@ -419,6 +424,27 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
                              or nothing_asked(objective, missing)):
                 return True, ""
+            if not done and relay_on_refusal and relay is None:
+                # tâche 544 : le petit contrôleur local refusait en boucle une demande déjà satisfaite (en exigeant un
+                # déploiement jamais demandé) ; à partir du second refus, le relais distant tranche une fois
+                chain = registry.chain("fast")
+                now_t = time.time()
+                first = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
+                if first.partition(":")[0] in LOCAL and (confirm := registry.remote_relay("fast")):
+                    try:
+                        confirm_raw = await asyncio.wait_for(
+                            registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
+                                              purpose="verify", model=confirm),
+                            VERIFY_DEADLINE,
+                        )
+                        cdone, cmissing = read_verdict(confirm_raw)
+                        cmissing = cmissing[:600]
+                        if (cdone or reconnect_only(history, answer, cmissing) or user_only(cmissing)
+                                or nothing_asked(objective, cmissing)):
+                            return True, ""
+                        return False, cmissing
+                    except Exception as e:
+                        log.info("vérification de confirmation impossible (%s) : %s", confirm, e)
             return done, missing
         except TimeoutError:
             # qwen3.5-9b local (rôle fast) réfléchissait au-delà du délai à chaque vérification : aucun verdict en trois
@@ -805,7 +831,7 @@ class AgentLoop:
             if not TRIVIAL.match(objective.strip()):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
                 done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user),
-                                             memories_section(system[1]))
+                                             memories_section(system[1]), relay_on_refusal=rejections >= 1)
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"
