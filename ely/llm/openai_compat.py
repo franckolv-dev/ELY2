@@ -15,7 +15,7 @@ import httpx
 from .base import DeltaCallback, LLMError, LLMResponse, ModelInfo, ToolCall, parse_tool_arguments
 
 VISION_HINTS = re.compile(r"(gpt-4o|gpt-4\.1|gpt-5|o3|o4|gemini|claude|vision|vl\b|-vl-|pixtral|llava|gemma-3|gemma-4|qwen2\.5-vl|qwen3-vl|grok-4|mistral-medium|mistral-small|kimi-k2|glm-4\.\dv|llama-4)", re.I)
-NO_STREAM_OPTIONS = {"mistral", "gemini", "zhipu", "moonshot"}
+NO_STREAM_OPTIONS = {"mistral", "zhipu", "moonshot"}
 
 
 def _mistral_id(tid: str) -> str:
@@ -236,8 +236,8 @@ class OpenAICompatProvider:
                             continue
                         if chunk.get("error"):
                             raise LLMError(str(chunk["error"])[:500], retryable=True)
-                        if chunk.get("usage"):
-                            usage = chunk["usage"]
+                        if (u := chunk.get("usage")) and (u.get("prompt_tokens") or u.get("completion_tokens")):
+                            usage = u
                         for choice in chunk.get("choices") or []:
                             delta = choice.get("delta") or {}
                             reasoning = delta.get("reasoning_content") or delta.get("reasoning")

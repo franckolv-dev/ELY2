@@ -46,6 +46,14 @@ async def openai_chat(request: Request):
                 yield f"data: {json.dumps({'choices': [{'delta': {'content': 'encore '}}]})}\n\n"
                 await asyncio.sleep(0.02)
         return StreamingResponse(endless(), media_type="text/event-stream")
+    if body["model"] == "gemini-multi-usage":  # Gemini renvoie usage sur chaque chunk (parfois 0 en fin de flux)
+        gchunks = [
+            {"choices": [{"delta": {"content": "Salut"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 1}},
+            {"choices": [{"delta": {"content": " !"}, "finish_reason": "stop"}],
+             "usage": {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 60}}},
+            {"choices": [], "usage": {"prompt_tokens": 0, "completion_tokens": 0}},
+        ]
+        return sse([f"data: {json.dumps(c)}\n\n" for c in gchunks] + ["data: [DONE]\n\n"])
     chunks = [
         {"choices": [{"delta": {"content": "<thi"}}]},
         {"choices": [{"delta": {"content": "nk>je réfléchis</think>Voici "}}]},
@@ -163,6 +171,20 @@ def test_mistral_tool_ids_are_normalized():
     msgs = p.convert_messages([], HISTORY, vision=True)
     tid = msgs[1]["tool_calls"][0]["id"]
     assert len(tid) == 9 and msgs[2]["tool_call_id"] == tid
+
+
+async def test_gemini_requests_stream_usage_and_keeps_final_nonzero_usage(server):
+    """En 24 h, les 96 appels gemini:gemini-4-helium enregistraient 0 token car « gemini » était dans
+    NO_STREAM_OPTIONS : stream_options est désormais envoyé, le dernier usage non nul est conservé (sans somme ni
+    remise à zéro), tandis que Mistral reste exclu."""
+    gem = OpenAICompatProvider("gemini", f"{server}/v1", "k")
+    r = await gem.chat("gemini-multi-usage", ["s"], [{"role": "user", "content": "x"}])
+    assert received["openai"]["stream_options"] == {"include_usage": True}
+    assert r.input_tokens == 100 and r.output_tokens == 5 and r.cached_tokens == 60
+
+    mis = OpenAICompatProvider("mistral", f"{server}/v1", "k")
+    await mis.chat("mistral-small", ["s"], [{"role": "user", "content": "x"}])
+    assert "stream_options" not in received["openai"]
 
 
 def test_anthropic_conversion():
