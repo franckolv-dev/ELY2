@@ -112,7 +112,9 @@ Tâches :
 
 Réponds uniquement en JSON : {{"profile": ..., "facts": [...], "address": ..., "skill": ...}}"""
     try:
-        raw = await registry.complete(prompt, role="local", max_tokens=2500, user_id=user["id"], purpose="memory")
+        # 2500 coupait qwen3.5-9b et qwen3.6-35b-a3b-mlx en plein raisonnement (2500/2500), forçant un repli vers le
+        # modèle distant (4017 tokens de sortie sur la même entrée)
+        raw = await registry.complete(prompt, role="local", max_tokens=6000, user_id=user["id"], purpose="memory")
         data = parse_json_loose(raw)
     except Exception as e:
         log.info("apprentissage ignoré : %s", e)

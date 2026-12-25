@@ -62,6 +62,32 @@ async def test_a_routine_report_teaches_nothing(fake, user):
     assert contents(user["id"]) == {"Aucune facture n'a été trouvée dans la boîte ce midi."}
 
 
+async def test_learner_gives_local_reasoning_models_enough_output_budget(fake, user, monkeypatch):
+    """En 24 h (24/12), qwen3.5-9b et qwen3.6-35b-a3b-mlx ont atteint 2500/2500 tokens en tâche mémoire puis basculé
+    sur ChatGPT (4017 tokens de sortie sur la même entrée)."""
+    from ely.agent.runner import save_message
+    from ely.llm import registry
+    from ely.memory.learner import learn_from_run
+
+    seen = []
+    real_complete = registry.complete
+
+    async def spy(prompt, **kwargs):
+        seen.append(kwargs)
+        return await real_complete(prompt, **kwargs)
+
+    monkeypatch.setattr(registry, "complete", spy)
+    fake.script = lambda **k: json.dumps({"profile": None, "facts": [], "skill": None})
+    cid = new_conversation(user)
+    rid = db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="Analyse",
+                    state=json.dumps({"channel": "web"}), created_at=now(), updated_at=now())
+    for m in ({"role": "user", "content": "Analyse ce rapport technique détaillé."},
+              {"role": "assistant", "content": "Voici l'analyse complète des points techniques demandés. " * 4}):
+        save_message(cid, rid, m)
+    await learn_from_run(user, cid, rid)
+    assert seen and seen[0]["role"] == "local" and seen[0]["purpose"] == "memory" and seen[0]["max_tokens"] >= 6000
+
+
 async def test_memory_tidy_merges_and_forgets_with_a_way_back(fake, user, client):
     uid = user["id"]
     gert = auth.create_user("gert-menage@test.fr", "Gert", "motdepasse")
