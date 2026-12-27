@@ -319,6 +319,11 @@ async def test_the_journal_never_repeats_a_vault_password(dev_ctx, user):
     ni dans la demande, ni tapé dans une page, ni dans le résultat de credentials."""
     await execute(dev_ctx, "credentials", {"action": "save", "service": "Ameli", "username": "franck", "password": "S3cu-Ameli!"})
     call = lambda i, name, args: {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "name": name, "arguments": args}]}
+    leaked = _past_run(user, "Code S3cu-Ameli!", "S3cu-Ameli! Je viens de te l'envoyer", [
+        {"role": "user", "content": "S3cu-Ameli!"}], "error", error="refusé : S3cu-Ameli!")
+    for args in ({"action": "list"}, {"action": "read", "run_id": leaked}):  # titre, demande et erreur compris
+        text = (await execute(dev_ctx, "ely_journal", args)).content
+        assert "S3cu-Ameli" not in text and "Je viens de te l'envoyer" in text, text
     run = _past_run(user, "Ameli", "Télécharge mon attestation Ameli", [
         {"role": "user", "content": "Télécharge mon attestation Ameli, le mot de passe est S3cu-Ameli!"},
         call(1, "credentials", {"action": "get", "service": "ameli"}),

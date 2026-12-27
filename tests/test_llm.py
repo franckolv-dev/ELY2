@@ -34,6 +34,13 @@ async def openai_chat(request: Request):
     received["openai"] = body
     if body["model"] == "rate-limited":
         return JSONResponse({"error": "slow down"}, status_code=429)
+    if body["model"] == "plafond":  # Gemini : plafond de dépenses mensuel atteint
+        received["plafond"] = received.get("plafond", 0) + 1
+        return JSONResponse({"error": {"code": 429, "message": "Your project has exceeded its monthly spending cap.",
+                                       "status": "RESOURCE_EXHAUSTED"}}, status_code=429)
+    if body["model"] == "trop-court":  # LM Studio : l'erreur arrive dans le flux, après un HTTP 200
+        err = {"error": {"message": "Input does not fit in context length. The input has 87573 tokens"}}
+        return sse([f"data: {json.dumps(err)}\n\n"])
     if body["model"] == "muet":  # LM Studio figé : la requête est acceptée, puis plus rien
         import asyncio
 
@@ -292,6 +299,27 @@ async def test_a_silent_local_model_is_skipped_at_once(server, fake):
     resp = await registry.chat(role="main", system=["s"], messages=[{"role": "user", "content": "x"}], on_switch=on_switch)
     assert resp.model == "fake:agent" and time.monotonic() - started < 5
     assert any("lmstudio:muet indisponible" in why and "aucune réponse" in why for why in switches), switches
+
+
+async def test_spending_cap_is_not_retried_and_streamed_overflow_asks_to_condense(server, fake):
+    """Tâche 563 : Gemini au plafond de dépenses était réessayé à chaque étape, puis LM Studio refusait un historique
+    trop long par une erreur dans le flux, prise pour une panne : la routine échouait au lieu de condenser."""
+    from ely.db import db
+    from ely.llm import registry
+
+    registry.providers["gemini"] = OpenAICompatProvider("gemini", server + "/v1", "k")
+    registry.providers["lmstudio"] = OpenAICompatProvider("lmstudio", server + "/v1", "lm-studio")
+    db.set_setting("model_main", "gemini:plafond")
+    db.set_setting("model_fallbacks", "lmstudio:trop-court")
+    received["plafond"] = 0
+    with pytest.raises(LLMError) as e:
+        await registry.chat(role="main", system=["s"], messages=[{"role": "user", "content": "x"}])
+    assert e.value.kind == "context" and e.value.model == "lmstudio:trop-court"
+    assert received["plafond"] == 1 and registry.stalled.get("gemini:plafond", 0) > time.time()
+
+    with pytest.raises(LLMError) as e:  # une simple limite de débit reste réessayable
+        await registry.providers["gemini"].chat("rate-limited", [], [{"role": "user", "content": "x"}])
+    assert e.value.retryable and e.value.kind == "error"
 
 
 async def test_a_removed_provider_is_no_longer_offered(fake):

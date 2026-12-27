@@ -16,6 +16,8 @@ from .base import DeltaCallback, LLMError, LLMResponse, ModelInfo, ToolCall, par
 
 VISION_HINTS = re.compile(r"(gpt-4o|gpt-4\.1|gpt-5|o3|o4|gemini|claude|vision|vl\b|-vl-|pixtral|llava|gemma-3|gemma-4|qwen2\.5-vl|qwen3-vl|grok-4|mistral-medium|mistral-small|kimi-k2|glm-4\.\dv|llama-4)", re.I)
 NO_STREAM_OPTIONS = {"mistral", "gemini", "zhipu", "moonshot"}
+CONTEXT_ERRORS = ("context length", "context_length", "maximum context", "too many tokens", "too long")
+QUOTA_ERRORS = ("spending cap", "insufficient_quota", "exceeded your current quota")
 
 
 def _mistral_id(tid: str) -> str:
@@ -235,7 +237,11 @@ class OpenAICompatProvider:
                         except json.JSONDecodeError:
                             continue
                         if chunk.get("error"):
-                            raise LLMError(str(chunk["error"])[:500], retryable=True)
+                            detail = str(chunk["error"])[:500]
+                            # LM Studio signale un contexte dépassé dans le flux, après un HTTP 200 (tâche 563)
+                            if any(k in detail.lower() for k in CONTEXT_ERRORS):
+                                raise LLMError(f"{self.name}: contexte trop long", status=400, kind="context")
+                            raise LLMError(detail, retryable=True)
                         if chunk.get("usage"):
                             usage = chunk["usage"]
                         for choice in chunk.get("choices") or []:
@@ -289,8 +295,10 @@ class OpenAICompatProvider:
             return LLMError(f"{self.name}: clé refusée ({status}) {detail[:200]}", status=status, kind="auth")
         if status == 404:
             return LLMError(f"{self.name}: modèle introuvable ({detail[:200]})", status=status, kind="not_found")
-        if status == 400 and any(k in low for k in ("context length", "context_length", "maximum context", "too many tokens", "too long")):
+        if status == 400 and any(k in low for k in CONTEXT_ERRORS):
             return LLMError(f"{self.name}: contexte trop long", status=status, kind="context")
+        if status == 429 and any(k in low for k in QUOTA_ERRORS):  # plafond de dépenses : réessayer dans 2 s ne sert à rien
+            return LLMError(f"{self.name}: quota épuisé ({detail[:300]})", status=status, kind="quota")
         retry = status in (408, 409, 425, 429) or status >= 500
         return LLMError(f"{self.name}: HTTP {status} {detail[:300]}", retryable=retry, status=status)
 
