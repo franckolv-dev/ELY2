@@ -55,7 +55,7 @@ async def test_web_fetch_names_the_bot_block_and_points_to_the_browser(site, use
     assert "HTTPStatusError" not in r.content and "mozilla" not in r.content.lower()
 
     r = await execute(ctx, "web_fetch", {"url": f"{site}/absente"})
-    assert r.is_error and "HTTP 404" in r.content and "HTTPStatusError" not in r.content
+    assert r.is_error and "HTTP 404" in r.content and "web_search" in r.content and "HTTPStatusError" not in r.content
 
     r = await execute(ctx, "web_fetch", {"url": f"{site}/page"})
     assert not r.is_error and "Contenu lisible" in r.content
