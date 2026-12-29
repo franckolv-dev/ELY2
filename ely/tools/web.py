@@ -241,7 +241,9 @@ async def web_fetch(ctx: ToolContext, url: str, max_chars: int = 15000) -> ToolR
                           f"web_fetch sur ce domaine. Ouvre la page avec browser action=open, qui passe par un vrai "
                           "navigateur.", is_error=True)
     except httpx.HTTPStatusError as e:
-        return ToolResult(f"Page indisponible : HTTP {e.response.status_code} pour {url}.", is_error=True)
+        hint = (" Vérifie l'URL exacte avec web_search au lieu d'en deviner une autre."
+                if e.response.status_code == 404 else "")
+        return ToolResult(f"Page indisponible : HTTP {e.response.status_code} pour {url}.{hint}", is_error=True)
     if not text.strip():
         return ToolResult(f"Page vide ou illisible : {url}. Essaie browser action=open.", is_error=True)
     return ToolResult(f"# {title}\nSource : {url}\n\n{text}")

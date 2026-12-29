@@ -158,10 +158,25 @@ def relaunch_objective(objective: str, report: str, actions: list[dict], diff: s
               "mission d'origine.")
 
 
+async def _check_self_improve(ctx: ToolContext, args: dict) -> str | None:
+    return f"lancer une session d'auto-amélioration : « {args.get('goal') or 'amélioration générale'} »"
+
+
+async def _check_plugin(ctx: ToolContext, args: dict) -> str | None:
+    """write n'est qu'une proposition, relue puis appliquée par l'administrateur ; tester ou (dés)activer agit."""
+    verb = {"test": "tester", "enable": "activer", "disable": "désactiver"}.get(args.get("action"))
+    return f"{verb} le plugin {args.get('name')}" if verb else None
+
+
+async def _check_guidelines(ctx: ToolContext, args: dict) -> str | None:
+    return "remplacer les leçons d'Ely" if args.get("action") == "set" else None
+
+
 @tool("self_improve", """Lance une session d'auto-amélioration d'Ely en arrière-plan (analyse des performances, nouvelles
 compétences, plugins, corrections de son propre code avec tests et redéploiement). Précise l'objectif (ex. « sois plus rapide
 pour les RDV Doctolib ») ou laisse vide pour une amélioration générale.""",
       {"goal": {"type": "string"}}, [], label="Auto-amélioration", icon="🛠️", admin_only=True, subagent=False,
+      check=_check_self_improve,
       available=lambda ctx: not ctx.extra.get("selfdev"))
 async def self_improve(ctx: ToolContext, goal: str = "") -> ToolResult:
     cid = start_session(ctx.user, goal)
@@ -179,7 +194,8 @@ def start_session(user: dict, goal: str = "") -> int:
                                              channel="selfdev", created_at=now(), updated_at=now())
     objective = goal.strip() or ("Analyse tes performances récentes et améliore-toi là où c'est le plus utile "
                                  "(fiabilité d'abord, puis vitesse et coût).")
-    asyncio.get_running_loop().create_task(runner.submit(user, cid, objective, channel="selfdev"))
+    # kind « mission » : texte écrit par le serveur, il ne compte pas comme les mots de l'administrateur (ely/trust.py)
+    asyncio.get_running_loop().create_task(runner.submit(user, cid, objective, channel="selfdev", kind="mission"))
     return cid
 
 
@@ -246,7 +262,8 @@ async def ely_code(ctx: ToolContext, action: str, path: str = "", pattern: str =
 d'un passage unique) · write(path, content : fichier entier) · delete(path).""",
       {"action": {"type": "string", "enum": ["replace", "write", "delete"]}, "path": {"type": "string"},
        "old": {"type": "string"}, "new": {"type": "string"}, "content": {"type": "string"}},
-      ["action", "path"], label="Modification du code", icon="✏️", admin_only=True, available=_selfdev, timeout=60)
+      ["action", "path"], label="Modification du code", icon="✏️", admin_only=True, available=_selfdev, timeout=60,
+      check=False)
 async def ely_edit(ctx: ToolContext, action: str, path: str, old: str = "", new: str = "", content: str = "") -> ToolResult:
     await pipeline.ensure_session()
     p = pipeline.resolve(path)
@@ -288,7 +305,7 @@ async def _tell_admin(ctx: ToolContext, what: str) -> None:
 
 @tool("ely_deploy", "Teste et commit les modifications, pousse une branche GitHub et ouvre une PR : une proposition que l'administrateur relit puis applique avec son mot de passe. Rien n'est activé sur le Mac avant.",
       {"summary": {"type": "string", "description": "Résumé de l'amélioration (message de commit)"}},
-      ["summary"], label="Déploiement", icon="🚀", admin_only=True, available=_selfdev, timeout=1200)
+      ["summary"], label="Déploiement", icon="🚀", admin_only=True, available=_selfdev, timeout=1200, check=False)
 async def ely_deploy(ctx: ToolContext, summary: str) -> ToolResult:
     res = await pipeline.deploy(summary, restart=not ctx.extra.get("defer_restart"))
     if res["ok"] and res.get("activated"):  # jamais aujourd'hui : une PR publiée n'est pas active, rien à redémarrer
@@ -315,7 +332,7 @@ async def selftest():  # facultatif : lève une exception si ça ne marche pas
 ```""",
       {"action": {"type": "string", "enum": ["list", "read", "write", "test", "disable", "enable"]},
        "name": {"type": "string"}, "code": {"type": "string"}},
-      ["action"], label="Plugins", icon="🔌", admin_only=True, available=_selfdev, timeout=180)
+      ["action"], label="Plugins", icon="🔌", admin_only=True, available=_selfdev, timeout=180, check=_check_plugin)
 async def ely_plugin(ctx: ToolContext, action: str, name: str = "", code: str = "") -> ToolResult:
     if action == "list":
         items = plugins.list_plugins()
@@ -352,7 +369,7 @@ async def ely_plugin(ctx: ToolContext, action: str, name: str = "", code: str = 
 @tool("ely_guidelines", """Lit ou remplace les « leçons tirées de l'expérience » : consignes générales injectées dans le contexte de
 chaque tâche (effet immédiat). action=get · set(content : liste markdown complète, concise, max ~25 lignes).""",
       {"action": {"type": "string", "enum": ["get", "set"]}, "content": {"type": "string"}},
-      ["action"], label="Leçons", icon="📝", admin_only=True, available=_selfdev, timeout=20)
+      ["action"], label="Leçons", icon="📝", admin_only=True, available=_selfdev, timeout=20, check=_check_guidelines)
 async def ely_guidelines(ctx: ToolContext, action: str, content: str = "") -> ToolResult:
     if action == "get":
         return ToolResult(db.get_setting("learned_guidelines", "") or "(aucune leçon)")

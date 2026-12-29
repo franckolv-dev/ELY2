@@ -4,6 +4,7 @@ import { del, get, patch, post, put, upload } from "/static/js/api.js";
 import { LANGS, t, tn } from "/static/js/i18n.js";
 import { FileTag, Icon, bytes, dateTime, md, timeAgo, toast } from "/static/js/util.js";
 import { ExtensionSteps } from "/static/js/install.js";
+import { KeyForm } from "/static/js/onboarding.js";
 import { RECORDED, loadRecordedVoices, speak, voicesForLang } from "/static/js/voice.js";
 
 function useLoad(fn, deps = []) {
@@ -377,8 +378,8 @@ function FallbackRow({ fb, onSave }) {
 }
 
 function Models() {
-  const [data, reload] = useLoad(() => Promise.all([get("/api/models"), get("/api/admin/models/all"), get("/api/admin/claude").catch((e) => ({ error: e.message }))])
-    .then(([a, b, claude]) => ({ ...a, all: b, claude })));
+  const [data, reload] = useLoad(() => Promise.all([get("/api/models"), get("/api/admin/models/all"), get("/api/admin/claude").catch((e) => ({ error: e.message })),
+    get("/api/admin/setup")]).then(([a, b, claude, setup]) => ({ ...a, all: b, claude, setup })));
   const [busy, setBusy] = useState(false);
   if (!data) return html`<${Loading} />`;
   const llms = data.all.filter((m) => m.kind === "llm");
@@ -419,6 +420,8 @@ function Models() {
       <div class="list">${Object.entries(data.providers).map(([p, s]) => html`<div class="list-item center" key=${p}><div class="grow"><b>${p}</b><div class="sub">${s}</div></div>
         <span class=${"pill " + (s.startsWith("ok") ? "ok" : "err")}>${s.startsWith("ok") ? t("common.ok") : t("common.offline")}</span></div>`)}</div>
       <p class="desc">${t("models.providersHelp")}</p>
+      <${KeyForm} providers=${data.setup.providers} local=${data.setup.local} localUrl=${data.setup.local_url}
+        onSaved=${async () => { toast(t("common.saved")); await reload(); }} />
       <div><button class="btn" disabled=${busy} onClick=${async () => { setBusy(true); await post("/api/admin/models/refresh"); await reload(); setBusy(false); }}>${busy ? t("models.refreshing") : t("models.refresh")}</button></div>
     <//>`;
 }

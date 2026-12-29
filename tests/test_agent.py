@@ -913,6 +913,31 @@ async def test_refusal_that_only_asks_for_the_google_reconnection_already_report
     assert done is False and "Promotions" in missing
 
 
+async def test_explicit_internal_report_does_not_trigger_notification(fake, user):
+    """Run 522: a mistaken notification-only verdict must not override 'internal report only'."""
+    from ely.agent import loop
+
+    verdict = {"missing": "Aucune notification n'a été envoyée alors que le bilan doit être envoyé via notify."}
+    fake.script = lambda model, system, messages, tools: json.dumps({"done": False, **verdict}, ensure_ascii=False)
+    objective = ("[Tâche planifiée #2] RENDU : compte rendu interne uniquement ; ne PAS appeler notify/Telegram "
+                 "pour ce bilan, sauf urgence personnelle vérifiée exigeant une action immédiate.")
+    answer = "Bilan interne : rien à classer, aucune urgence personnelle vérifiée."
+    history = [{"role": "user", "content": objective},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "browser", "arguments": {"action": "snapshot"}}]},
+               {"role": "tool", "tool_call_id": "c1", "name": "browser", "content": "Gmail : aucun élément urgent."}]
+    assert await loop.verify(objective, history, answer, user["id"]) == (True, "")
+
+    # Le refus qui signale aussi une action manquante reste valide.
+    verdict["missing"] = "Aucune notification n'a été envoyée et le PDF de facture n'est pas archivé dans Drive."
+    assert await loop.verify(objective, history, answer, user["id"]) == (False, verdict["missing"])
+    verdict["missing"] = "Aucune notification n'a été envoyée alors que le bilan doit être envoyé via notify."
+    # Sans confirmation d'absence d'urgence, l'exception de notification reste à évaluer.
+    assert await loop.verify(objective, history, "Urgence personnelle constatée.", user["id"]) == (False, verdict["missing"])
+    # Une routine qui demande vraiment notify doit toujours l'envoyer.
+    send_objective = "[Tâche planifiée #1] Envoie le compte rendu sur Telegram via notify."
+    assert await loop.verify(send_objective, history, answer, user["id"]) == (False, loop.NO_NOTIFY)
+
+
 async def test_routine_already_notified_is_relaunched_only_once_by_the_controller(fake, user):
     """Tâche 341 : résumé matinal envoyé sur Telegram, une relance utile (veille Hugging Face), puis deux refus erronés
     du petit contrôleur (sections « manquantes » pourtant présentes, rapport « en cours » déjà livré)."""
@@ -1225,6 +1250,65 @@ async def test_action_log_strips_external_wrapper_and_keeps_email_body(fake, use
     assert "⟦contenu externe" not in log_text and "⟦fin du contenu externe⟧" not in log_text
 
 
+def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
+    """Routine #5 : le contrôleur ne voyait pas URL/heure après les lignes Gmail (>1000 caractères)."""
+    from ely.agent import loop
+    from ely.tools import EXTERNAL_END, EXTERNAL_START
+
+    result = ("Résultat : {'rows': [{'id': '1a229428f14c552e', 'subject': 'Digiposte', "
+              "'excerpt': '" + "contenu " * 100 + "'}, "
+              "{'id': '1a18d3341ab55de8', 'subject': 'Digiposte'}], "
+              "'counts': ['1–2 sur 2'], 'buttons': [{'label': 'Résultats suivants', "
+              "'ariaDisabled': 'true'}], 'time': '2026-12-13T11:15:35Z', "
+              "'url': 'https://mail.google.com/mail/u/0/#search/in%3Aanywhere'}")
+    assert result.index("'url':") > 1000
+    history = [
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "name": "browser", "arguments": {"action": "eval", "js": "extract Gmail rows"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "browser",
+         "content": f"{EXTERNAL_START.format(name='browser')}\n{result}\n{EXTERNAL_END}"},
+    ]
+    log = loop.action_log(history)
+    assert "'url': 'https://mail.google.com" in log
+    assert "'time': '2026-12-13T11:15:35Z'" in log
+    assert "'ariaDisabled': 'true'" in log
+    assert "⟦contenu externe" not in log
+
+    # Les autres lectures navigateur gardent leur plafond : pas de gros transfert au contrôleur.
+    history[0]["tool_calls"][0]["arguments"]["action"] = "snapshot"
+    assert "'url': 'https://mail.google.com" not in loop.action_log(history)
+
+
+async def test_action_log_preserves_early_gmail_search_evidence_after_long_run(fake, user):
+    """Run 486 : la première recherche spam était perdue après 88 captures du navigateur."""
+    from ely.agent import loop
+
+    def snapshot(query, count, last=False):
+        return (f"Page : Résultats de recherche - Gmail\n"
+                f"URL : https://mail.google.com/mail/u/0/#search/{query}\n"
+                "## Texte visible\n" + "navigation\n" * 80 +
+                f"{count}\nsur\n{count}\n" +
+                ('[99] bouton "Résultats suivants" désactivé\n' if last else ''))
+
+    history = [{"role": "tool", "name": "browser", "tool_call_id": "first", "content": snapshot("in%3Aspam", 3, True)}]
+    history.extend({"role": "tool", "name": "browser", "tool_call_id": f"middle{i}", "content": snapshot("category%3Aupdates", 80)} for i in range(90))
+    history.append({"role": "tool", "name": "browser", "tool_call_id": "last", "content": snapshot("in%3Aspam", 4, True)})
+    log_text = loop.action_log(history, limit_chars=4000)
+    assert "in%3Aspam : 3/3 ; dernière page confirmée" in log_text
+    assert "in%3Aspam : 4/4 ; dernière page confirmée" in log_text
+    assert "category%3Aupdates : 80/80 ; pagination non confirmée" in log_text
+    assert len(log_text) <= 4000
+
+
+async def test_action_log_does_not_infer_gmail_pagination_from_count(fake, user):
+    from ely.agent import loop
+
+    history = [{"role": "tool", "name": "browser", "tool_call_id": "one", "content":
+                "URL : https://mail.google.com/mail/u/0/#search/in%3Aspam\n"
+                "1\nsur\n1\n"}]
+    assert "pagination non confirmée" in loop.action_log(history)
+
+
 async def test_verify_receives_known_memories_from_dynamic_prompt(fake, user):
     """Tâche 441 : le contrôleur reçoit les souvenirs déjà injectés dans le contexte de l'agent afin de ne pas exiger
     de revérifier un document déjà marqué traité."""
@@ -1278,3 +1362,116 @@ async def test_verify_prompt_forbids_schedule_demand_on_scheduled_runs(fake, use
     await loop.verify("Modifie ma routine matinale pour qu'elle passe à 8h30", history, "Modifiée.", user["id"])
     assert "Modifier une routine" in prompts[-1]
     assert "ne JAMAIS exiger d'appeler l'outil schedule" not in prompts[-1]
+
+
+async def test_no_action_asked_covers_requiert_exige_necessite(fake, user):
+    """Tâche 541 : le petit contrôleur refusait cinq fois avec « La demande ne requiert pas d'action » et
+    « La demande n'exige pas d'action ». Ces formulations sont acceptées tant qu'aucun vrai manque n'est signalé."""
+    from ely.agent import loop
+
+    verdict = {}
+    fake.script = lambda model, system, messages, tools: json.dumps({"done": False, **verdict}, ensure_ascii=False)
+
+    for missing in (
+        "La demande ne requiert pas d'action (envoyer, publier, créer). Les contrôles effectués ont été validés.",
+        "La demande n'exige pas d'action, donc la tâche est entièrement satisfaite.",
+        "La demande ne nécessite aucune action.",
+        "Aucune action n'est exigée.",
+    ):
+        verdict["missing"] = missing
+        assert await loop.verify("Nettoyer Gmail", [], "Terminé.", user["id"]) == (True, ""), missing
+
+    for missing in (
+        "La demande ne requiert pas de modification du site. Le rapport Markdown n'a pas été écrit.",
+        "La demande ne requiert pas d'action : il faut quand même vérifier le dossier Spam.",
+        "La demande requiert une action : envoyer le mail.",
+    ):
+        verdict["missing"] = missing
+        assert await loop.verify("Génère un rapport .md", [], "Voici.", user["id"]) == (False, missing), missing
+
+
+async def test_repeated_local_verifier_refusal_is_confirmed_by_remote_relay(fake, user, monkeypatch):
+    """Tâche 544 : le petit contrôleur local refusait en boucle en exigeant un déploiement jamais demandé.
+    Sur un premier refus, aucun relais distant n'est appelé ; dès le second (relay_on_refusal=True), le relais
+    distant tranche une fois."""
+    from ely.agent import loop
+    from ely.llm import registry
+
+    with_strong_model(fake)
+    monkeypatch.setattr(loop, "LOCAL", ("fake",))
+    monkeypatch.setattr(registry, "remote_relay", lambda role: "fake:fort")
+
+    calls = []
+    verdicts = {}
+
+    def fn(model, system, messages, tools):
+        calls.append(model)
+        return json.dumps(verdicts[model], ensure_ascii=False)
+
+    fake.script = fn
+    verdicts["fast"] = {"done": False, "missing": "Déploiement du site non effectué."}
+    verdicts["fort"] = {"done": True, "missing": ""}
+
+    # 1er refus : le relais distant n'est pas interrogé
+    assert await loop.verify("Génère un rapport .md", [], "Rapport écrit.", user["id"], relay_on_refusal=False) == (
+        False, "Déploiement du site non effectué."
+    )
+    assert calls == ["fast"]
+
+    # 2e refus : le relais distant valide la demande réellement satisfaite
+    calls.clear()
+    assert await loop.verify("Génère un rapport .md", [], "Rapport écrit.", user["id"], relay_on_refusal=True) == (True, "")
+    assert calls == ["fast", "fort"]
+
+    # si le relais distant confirme le manque, sa raison plus précise est renvoyée
+    calls.clear()
+    verdicts["fort"] = {"done": False, "missing": "Le fichier .md n'est pas encore créé."}
+    assert await loop.verify("Génère un rapport .md", [], "Voici.", user["id"], relay_on_refusal=True) == (
+        False, "Le fichier .md n'est pas encore créé."
+    )
+    assert calls == ["fast", "fort"]
+
+    # si le relais distant échoue, le refus initial du contrôleur local est conservé
+    calls.clear()
+
+    def failing(model, system, messages, tools):
+        calls.append(model)
+        if model == "fort":
+            raise RuntimeError("indisponible")
+        return json.dumps({"done": False, "missing": "Rapport manquant."}, ensure_ascii=False)
+
+    fake.script = failing
+    assert await loop.verify("Génère un rapport .md", [], "Voici.", user["id"], relay_on_refusal=True) == (
+        False, "Rapport manquant."
+    )
+    assert calls == ["fast", "fort"]
+
+
+async def test_loop_relays_on_second_local_refusal(fake, user, monkeypatch):
+    """Dans la boucle d'agent, le premier refus local déclenche l'escalade normale sans double-appel vérificateur ;
+    si le contrôleur local refuse encore après la relance, le relais distant confirme et la tâche finit done."""
+    from ely.agent import loop
+    from ely.llm import registry
+
+    with_strong_model(fake)
+    monkeypatch.setattr(loop, "LOCAL", ("fake",))
+    monkeypatch.setattr(registry, "remote_relay", lambda role: "fake:fort")
+
+    verify_calls = []
+
+    def fn(model, system, messages, tools):
+        text = last_user_text(messages)
+        if "contrôleur qualité" in text:
+            verify_calls.append(model)
+            if model == "fort":
+                return '{"done": true, "missing": ""}'
+            return '{"done": false, "missing": "Déploiement du site non effectué."}'
+        return "Rapport Markdown généré."
+
+    fake.script = fn
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "Analyse la page tarifs et génère un rapport .md")
+    await wait_idle(cid)
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    # 1er refus : fast seul ; 2e refus : fast puis confirmation par fort
+    assert verify_calls == ["fast", "fast", "fort"], verify_calls

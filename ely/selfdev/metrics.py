@@ -43,7 +43,8 @@ def collect(days: float = 7) -> dict:
                     "WHERE m.role = 'user' AND m.created_at > ? ORDER BY m.id DESC LIMIT 400", (since,)):
         d = json.loads(m["data"])
         text = d.get("content") if isinstance(d.get("content"), str) else ""
-        if d.get("kind") != "control" and text and any(n in text.lower() for n in NEGATIVE):
+        # Les routines et relances reprennent parfois des consignes négatives : ce ne sont pas des plaintes.
+        if d.get("kind") not in {"control", "scheduled", "relaunch"} and text and any(n in text.lower() for n in NEGATIVE):
             complaints.append(f"« {m['title']} » : {text[:200]}")
     controls = [json.loads(m["data"]).get("content", "")[:250] for m in db.all(
         "SELECT data FROM messages WHERE role = 'user' AND created_at > ? AND json_extract(data, '$.kind') = 'control' "

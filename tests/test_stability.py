@@ -460,6 +460,39 @@ async def test_a_routine_blocked_by_google_waits_for_the_reconnection(fake, user
     assert db.val("SELECT last_status FROM schedules WHERE id = ?", (sid,)) == "terminée"
 
 
+@pytest.mark.parametrize("browser_page,should_run", [
+    ("Page : Boîte de réception - Gmail\nURL : https://mail.google.com/mail/u/0/#inbox", True),
+    ("Page : Connexion Google\nURL : https://accounts.google.com/signin/", False),
+])
+async def test_revoked_google_api_does_not_pause_usable_gmail_web(fake, user, browser_page, should_run):
+    """Trois invalid_grant n'empêchent pas la routine si Gmail Web fonctionne ; une page de connexion ne suffit pas."""
+    from ely.db import now
+    from ely.scheduler import WAITING_GOOGLE, run_due_schedules
+
+    fake.script = lambda model, system, messages, tools: '{"done": true}' if model == "fast" else "Résumé envoyé."
+    sid = _schedule(user, "Résumé du matin : Gmail et agenda, en navigateur si l'API est indisponible")
+    cid = new_conversation(user)
+    for _ in range(3):
+        rid = db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="Résumé du matin",
+                        state=json.dumps({"channel": "schedule", "schedule_id": sid}), created_at=now(), updated_at=now())
+        save_message(cid, rid, {"role": "tool", "tool_call_id": "api", "name": "email_search", "is_error": True,
+                                "content": "Reconnexion Google nécessaire (invalid_grant)."})
+        save_message(cid, rid, {"role": "tool", "tool_call_id": "web", "name": "browser", "is_error": False,
+                                "content": browser_page})
+    integrations.put(user["id"], "google", {"access_token": "jeton", "refresh_token": "r",
+                                           "expires_at": time.time() + 3600, "reconnect_required": True})
+    before = db.val("SELECT COUNT(*) FROM runs WHERE user_id = ?", (user["id"],))
+    await run_due_schedules()
+    s = db.one("SELECT * FROM schedules WHERE id = ?", (sid,))
+    if should_run:
+        await wait_idle(s["conversation_id"])
+        assert db.val("SELECT COUNT(*) FROM runs WHERE user_id = ?", (user["id"],)) == before + 1
+        assert db.val("SELECT last_status FROM schedules WHERE id = ?", (sid,)) == "terminée"
+    else:
+        assert db.val("SELECT COUNT(*) FROM runs WHERE user_id = ?", (user["id"],)) == before
+        assert s["last_status"] == WAITING_GOOGLE
+
+
 async def test_a_routine_blocked_once_by_google_still_runs(fake, user):
     """Un seul échec invalid_grant (la routine a pu passer par la messagerie web) ne suspend rien."""
     from ely.db import now

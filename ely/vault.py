@@ -49,7 +49,18 @@ def fill(user_id: int, text: str, page_url: str, secret_field: bool) -> str:
             raise ValueError("un mot de passe ne se saisit que dans un champ de mot de passe")
         page = urlsplit(page_url or "")
         host = _site(page_url or "")
-        if page.scheme != "https" or not (host == site or host.endswith("." + site)):
+        same_site = host == site or host.endswith("." + site)
+        # Outlook professionnel délègue sa connexion à Microsoft Entra ID. Autoriser
+        # uniquement ce fournisseur officiel pour l'entrée Outlook mail officielle :
+        # jamais un autre service, un domaine imité ou une URL de coffre arbitraire.
+        microsoft_sso = (
+            service.casefold() == "outlook mail"
+            and site == "outlook.office.com"
+            and urlsplit(row["url"] or "").scheme == "https"
+            and host == "login.microsoftonline.com"
+            and page.port in (None, 443)
+        )
+        if page.scheme != "https" or not (same_site or microsoft_sso):
             raise ValueError(f"la page {page.hostname or page_url} n'est pas le site enregistré pour '{service}' ({site})")
         return unseal(row["password"])
     return TOKEN.sub(secret, text)

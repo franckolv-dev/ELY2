@@ -12,6 +12,18 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Contrôle des actions par le serveur (décision du 29/11/2026)
+- **Les mots de la personne autorisent, pas le modèle.** Avant chaque outil qui agit (e-mail, publication, agenda,
+  coffre, tâche planifiée, terminal, clic qui soumet, outil MCP…), un juge distinct (le modèle d'escalade, sinon le
+  principal, sans modèle de secours) reçoit les seuls messages de la personne et l'action prévue, jamais le contenu des
+  pages ni des e-mails. Il doit citer ses mots ; le serveur vérifie que la citation figure vraiment dans ses messages.
+- **Sinon, Ely demande.** La question, écrite par le serveur, dit précisément l'action (« cliquer sur « Payer 49 € »
+  sur exemple.fr ») ; « Autoriser » vaut pour cet appel exact, une seule fois. Juge muet ou réponse illisible : Ely
+  demande aussi. Si la page change pendant la question, rien ne part.
+- **Sans personne pour répondre, rien ne part.** Un sous-agent renvoie la question à l'agent principal ; une mission
+  d'auto-amélioration ne change plus les leçons ni l'état des plugins d'elle-même : elle les propose.
+- Journal de chaque contrôle (verdict, citation, modèle, durée) dans la table `action_checks`.
+
 ### Auto-amélioration en mode proposition (décision du 15/11/2026)
 - **Ely propose, l'administrateur valide, le serveur applique.** Une modification du code (PR) et un plugin sont des
   propositions, annoncées par une notification. « Appliquer » (Réglages → Auto-amélioration) demande le mot de passe

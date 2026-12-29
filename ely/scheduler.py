@@ -28,9 +28,21 @@ def _waiting_google(s: dict) -> bool:
         return False
     runs = db.all("SELECT id FROM runs WHERE user_id = ? AND json_extract(state, '$.schedule_id') = ? ORDER BY id DESC LIMIT ?",
                   (s["user_id"], s["id"], GOOGLE_BLOCKED_RUNS))
-    return len(runs) == GOOGLE_BLOCKED_RUNS and all(db.val(
+    if len(runs) != GOOGLE_BLOCKED_RUNS:
+        return False
+    if not all(db.val(
         "SELECT 1 FROM messages WHERE run_id = ? AND role = 'tool' AND json_extract(data, '$.is_error') "
-        "AND data LIKE '%invalid_grant%' LIMIT 1", (r["id"],)) for r in runs)
+        "AND data LIKE '%invalid_grant%' LIMIT 1", (r["id"],)) for r in runs):
+        return False
+    # Un jeton API révoqué n'empêche pas une session Gmail/Agenda Web utilisable. Ne pas suspendre
+    # le résumé matinal si ses dernières exécutions ont réellement ouvert ces pages dans le navigateur.
+    return not any(db.val(
+        "SELECT 1 FROM messages WHERE run_id = ? AND role = 'tool' "
+        "AND json_extract(data, '$.name') = 'browser' "
+        "AND COALESCE(json_extract(data, '$.is_error'), 0) = 0 "
+        "AND ((data LIKE '%mail.google.com/mail/u/%' AND data LIKE '%Gmail%') "
+        "OR (data LIKE '%calendar.google.com/calendar/u/%' AND data LIKE '%Calendrier%')) LIMIT 1",
+        (r["id"],)) for r in runs)
 
 
 async def run_due_schedules() -> None:

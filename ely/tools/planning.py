@@ -35,6 +35,27 @@ def _next_run(cron: str, when: str, tz: str) -> float:
     return nxt
 
 
+async def _check_schedule(ctx: ToolContext, args: dict) -> str | None:
+    action = args.get("action")
+    if action == "list":
+        return None
+    when = args.get("when") or args.get("cron") or ""
+    if action == "create":
+        return f"planifier : « {args.get('instruction') or ''} » {when}".strip()
+    row = db.one("SELECT instruction FROM schedules WHERE id = ? AND user_id = ?", (args.get("id"), ctx.user_id))
+    current = f" (« {row['instruction'][:160]} »)" if row else ""
+    if action == "update":
+        new = f" : « {args['instruction']} »" if args.get("instruction") else ""
+        return f"modifier la tâche planifiée #{args.get('id')}{current}{new}" + (f" {when}" if when else "")
+    return f"supprimer la tâche planifiée #{args.get('id')}{current}"
+
+
+async def _check_credentials(ctx: ToolContext, args: dict) -> str | None:
+    if args.get("action") != "save":
+        return None
+    return f"enregistrer l'identifiant {args.get('service')}" + (f" pour {args['url']}" if args.get("url") else "")
+
+
 @tool("schedule", """Planifie une tâche que tu exécuteras seul plus tard : rappel, veille, rapport récurrent, publication programmée…
 action=create : instruction (ce que tu devras faire, formulé de façon autonome) + when (date/heure locale ISO, une fois)
 ou cron (récurrent, 5 champs, heure locale, ex. « 0 8 * * 1-5 » = jours ouvrés à 8 h).
@@ -43,7 +64,7 @@ action=list · action=cancel(id).""",
       {"action": {"type": "string", "enum": ["create", "update", "list", "cancel"]}, "instruction": {"type": "string"},
        "when": {"type": "string"}, "cron": {"type": "string"}, "id": {"type": "integer"},
        "distinct": {"type": "boolean", "description": "create : autre tâche que celle déjà prévue au même horaire"}},
-      ["action"], label="Planification", icon="⏰", timeout=20)
+      ["action"], label="Planification", icon="⏰", timeout=20, check=_check_schedule)
 async def schedule(ctx: ToolContext, action: str, instruction: str = "", when: str = "", cron: str = "", id: int | None = None,
                    distinct: bool = False) -> ToolResult:
     tz = user_tz(ctx.user)
@@ -99,7 +120,7 @@ async def schedule(ctx: ToolContext, action: str, instruction: str = "", when: s
 UNIQUEMENT si c'est indispensable : code reçu par SMS, mot de passe inconnu, choix vraiment personnel sans défaut raisonnable.
 Sinon décide toi-même en t'appuyant sur ses préférences connues. Propose des options quand c'est possible.""",
       {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}},
-      ["question"], label="Question", icon="❓", timeout=7 * 86400, subagent=False)
+      ["question"], label="Question", icon="❓", timeout=7 * 86400, subagent=False, check=False)
 async def ask_user(ctx: ToolContext, question: str, options: list[str] | None = None) -> ToolResult:
     if not ctx.ask:
         return ToolResult("Personne ne peut répondre maintenant : choisis l'option la plus raisonnable et continue.", is_error=True)
@@ -109,7 +130,8 @@ async def ask_user(ctx: ToolContext, question: str, options: list[str] | None = 
 
 @tool("notify", "Envoie une notification à l'utilisateur : téléphone, ordinateur et Telegram s'il l'a relié "
       "(c'est ainsi qu'on lui écrit sur Telegram). Utile pour les tâches planifiées ou longues.",
-      {"title": {"type": "string"}, "message": {"type": "string"}}, ["message"], label="Notification", icon="🔔", timeout=30)
+      {"title": {"type": "string"}, "message": {"type": "string"}}, ["message"], label="Notification", icon="🔔", timeout=30,
+      check=False)
 async def notify(ctx: ToolContext, message: str, title: str = "Ely") -> ToolResult:
     receipt: dict = {}
     n = await send_notification(ctx.user_id, title, message, url=f"/?c={ctx.conversation_id}", receipt=receipt)
@@ -139,7 +161,7 @@ get ne donne jamais le mot de passe : il renvoie le jeton [coffre:service]. Tape
 le champ de mot de passe du site enregistré : le navigateur le remplace lui-même, et seulement sur ce site.""",
       {"action": {"type": "string", "enum": ["get", "list", "save"]}, "service": {"type": "string"},
        "username": {"type": "string"}, "password": {"type": "string"}, "url": {"type": "string"}, "notes": {"type": "string"}},
-      ["action"], label="Identifiants", icon="🔑", timeout=20)
+      ["action"], label="Identifiants", icon="🔑", timeout=20, check=_check_credentials)
 async def credentials(ctx: ToolContext, action: str, service: str = "", username: str = "", password: str = "",
                       url: str = "", notes: str = "") -> ToolResult:
     if action == "list":

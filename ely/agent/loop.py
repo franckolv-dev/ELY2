@@ -21,6 +21,7 @@ import unicodedata
 from dataclasses import replace
 from urllib.parse import unquote
 
+from .. import trust
 from ..auth import tv
 from ..config import settings
 from ..db import db, now
@@ -161,7 +162,11 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                 t = TOOLS.get(tc["name"])
                 if t and t.untrusted:
                     clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {clean[:1000]}"
+                    # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
+                    # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
+                    excerpt = (clean[:2400] if tc['name'] == 'browser' and
+                               tc.get('arguments', {}).get('action') == 'eval' else clean[:1000])
+                    full = f"- {tc['name']}({args[:200]}) → {status} : {excerpt}"
                     medium = f"- {tc['name']}({args[:200]}) → {status} : {clean[:350]}"
                     short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
                 else:
@@ -176,6 +181,39 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
     if len(text) > limit_chars:
         recent = len(lines) - 8
         text = "\n".join(short if short and i < recent else medium for i, (_, medium, short) in enumerate(lines))
+    # Les captures Gmail commencent par un long bandeau de navigation. Dans une tâche de tri
+    # (run 486 : 88 appels), l'abrègement à 100 caractères effaçait le compteur et la dernière
+    # page des premières recherches : le contrôleur ne voyait plus les preuves pourtant recueillies.
+    # Garder un index borné des PREMIERS et DERNIERS états de chaque recherche, sans inventer
+    # d'exhaustivité si le navigateur n'a pas montré la pagination.
+    gmail: dict[str, list[str]] = {}
+    for m in history:
+        if m.get("role") != "tool" or m.get("name") != "browser" or m.get("is_error"):
+            continue
+        content = m.get("content") or ""
+        url_match = re.search(r"(?m)^URL : (https://mail\.google\.com/[^\s]+)", content)
+        if not url_match:
+            continue
+        url = url_match.group(1)
+        key = url.split("/#", 1)[-1][:130]
+        count = re.search(r"(?m)^\s*(\d+)\s*\n\s*sur\s*\n\s*(\d+|un grand nombre)\s*$", content)
+        empty = "Aucun message ne correspond à votre recherche" in content or "OK, aucun spam" in content
+        if not count and not empty and not (key.startswith("search/") or key == "spam"):
+            continue
+        page = "dernière page confirmée" if re.search(
+            r"(?i)Résultats suivants[^\n]{0,100}(?:désactivé|disabled)|(?:désactivé|disabled)[^\n]{0,100}Résultats suivants", content
+        ) else "pagination non confirmée"
+        state = f"{count.group(1)}/{count.group(2)}" if count else ("aucun résultat affiché" if empty else "compteur non affiché")
+        entry = f"{key} : {state} ; {page}"
+        items = gmail.setdefault(key, [])
+        if not items or items[-1] != entry:
+            items.append(entry)
+    if gmail:
+        evidence = "\nPreuves Gmail (premier/dernier état observé ; pas un inventaire des messages) :\n" + "\n".join(
+            f"- {item}" for items in gmail.values() for item in (items[:1] + items[-1:] if len(items) > 1 else items)
+        )
+        evidence = evidence[:3000]
+        text = text[-max(0, limit_chars - len(evidence)):] + evidence
     return text[-limit_chars:] if len(text) > limit_chars else (text or "(aucune action)")
 
 
@@ -252,7 +290,8 @@ def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
         return SHALLOW
     if PLACEHOLDER.search(answer or "") and not any(FICTIVE in str(n) for n in noted):
         return FICTIVE
-    if scheduled and NOTIFY_WANTED.search(objective) and not has_notified(history) and not any(NO_NOTIFY in str(n) for n in noted):
+    if scheduled and NOTIFY_WANTED.search(objective) and not ("compte rendu interne" in objective.lower() and NO_NOTIFY_DIRECTIVE.search(objective)) \
+            and not has_notified(history) and not any(NO_NOTIFY in str(n) for n in noted):
         return NO_NOTIFY
     return ""
 
@@ -291,10 +330,15 @@ def user_only(missing: str) -> bool:
 
 
 # Refus qui ne réclame rien : lfm3-omni-2b refusait « quel modèle es-tu ? » parce que « la demande ne contient pas
-# d'action » (tâche 361), et une surveillance Digiposte pour « aucun nouveau mail pertinent n'a été trouvé », alors que
-# la routine disait de terminer dans ce cas (tâche 365) : trois relances, puis « je n'ai pas pu confirmer »
-NO_ACTION_ASKED = re.compile(r"\b(?:demande|question)\s+ne\s+(?:contient|comporte|demande|r[ée]clame)\s+(?:pas|aucune)\s+(?:d['’])?action"
-                             r"|\baucune action n['’](?:est|[ée]tait|a [ée]t[ée]) (?:demand[ée]e|requise|n[ée]cessaire)", re.I)
+# d'action » (tâche 361), la routine Gmail #2 pour « La demande ne requiert pas d'action » / « n'exige pas d'action »
+# (tâche 541, 5 refus), et une surveillance Digiposte pour « aucun nouveau mail pertinent n'a été trouvé », alors que
+# la routine disait de terminer dans ce cas (tâche 365).
+NO_ACTION_ASKED = re.compile(
+    r"\b(?:demande|question)\s+(?:ne\s+(?:contient|comporte|demande|r[ée]clame|requiert|n[ée]cessite|exige)"
+    r"|n['’]exige)\s+(?:pas|aucune)\s+(?:d['’])?action"
+    r"|\baucune action n['’](?:est|[ée]tait|a [ée]t[ée]) (?:demand[ée]e|requise|n[ée]cessaire|exig[ée]e)",
+    re.I,
+)
 NOTHING_NEW = re.compile(r"^\W*(?:pas de |aucun(?:e)?s? )(?:[\w'’-]+ ){0,3}?nouve(?:au|l|lle|aux|lles)\b", re.I)
 
 
@@ -302,6 +346,34 @@ def nothing_asked(objective: str, missing: str) -> bool:
     if AGENT_TODO.search(missing):
         return False
     return bool(NO_ACTION_ASKED.search(missing)) or (objective.startswith("[Tâche planifiée") and bool(NOTHING_NEW.search(missing)))
+
+
+# Certaines routines demandent explicitement un bilan interne sans envoi. Le contrôleur a pourtant réclamé notify
+# après deux bilans de nettoyage Gmail (tâches 519 et 522), alors que cela aurait envoyé un message non sollicité.
+NOTIFY_ONLY_REFUSAL = re.compile(
+    r"^(?:aucune notification n['’]a [ée]t[ée] envoy[ée]e|(?:le )?compte rendu n['’]a pas [ée]t[ée] envoy[ée]"
+    r"|il faut envoyer (?:le )?(?:bilan|compte rendu))[^.!?\n]*\b(?:notify|notification|telegram)\b[.!?]?\s*$",
+    re.I | re.S,
+)
+NO_NOTIFY_DIRECTIVE = re.compile(r"\bne\s+pas\s+(?:appeler|utiliser|envoyer)\s+(?:de\s+)?(?:notify|notification)\b"
+                                  r"|\bsans\s+(?:notify|notification)\b", re.I)
+NO_URGENCY = re.compile(r"\b(?:aucune|pas d['’])\s+urgence\b", re.I)
+
+
+def forbidden_notification_only(objective: str, answer: str, missing: str) -> bool:
+    """Écarte uniquement un refus exigeant l'envoi que la demande interdit explicitement.
+
+    Une exception d'urgence ne peut être ignorée que si l'agent a dit qu'il n'y en avait pas.
+    Les autres manques (preuve d'inventaire, facture non classée…) restent des refus.
+    """
+    if not ("compte rendu interne" in objective.lower() and NO_NOTIFY_DIRECTIVE.search(objective)
+            and NOTIFY_ONLY_REFUSAL.search(missing.strip())):
+        return False
+    # Un refus composé ne se neutralise jamais : il peut signaler une véritable action manquante.
+    if re.search(r"\b(?:et|mais|également|aussi|de plus|par ailleurs|facture|drive|pdf|inventaire|"
+                 r"relev[ée]|cat[ée]gorie|spam|corbeille|archivage|tri|traitement|pagination|libell[ée])\b", missing, re.I):
+        return False
+    return "urgence" not in objective.lower() or bool(NO_URGENCY.search(answer))
 
 
 def has_notified(history: list[dict]) -> bool:
@@ -356,7 +428,7 @@ def read_verdict(raw: str) -> tuple[bool, str]:
 
 
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
-                 memories: str = "") -> tuple[bool | None, str]:
+                 memories: str = "", relay_on_refusal: bool = False) -> tuple[bool | None, str]:
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
@@ -400,6 +472,8 @@ Règles :
 - Ne jamais exiger plus que la demande : ni achat, panier, parcours de commande, création de compte sur un site, saisie
   de données personnelles ou paiement que l'utilisateur n'a pas demandés expressément. Une recherche ou comparaison de
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
+- Une consigne explicite « compte rendu interne uniquement ; ne pas appeler notify/Telegram » prime sur toute habitude
+  de notifier les tâches planifiées : ne réclame jamais notify pour ce bilan sans preuve d'une urgence visée par la demande.
 - Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
   que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
@@ -417,8 +491,29 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             done, missing = read_verdict(raw)
             missing = missing[:600]
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
-                             or nothing_asked(objective, missing)):
+                             or nothing_asked(objective, missing) or forbidden_notification_only(objective, answer, missing)):
                 return True, ""
+            if not done and relay_on_refusal and relay is None:
+                # tâche 544 : le petit contrôleur local refusait en boucle une demande déjà satisfaite (en exigeant un
+                # déploiement jamais demandé) ; à partir du second refus, le relais distant tranche une fois
+                chain = registry.chain("fast")
+                now_t = time.time()
+                first = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
+                if first.partition(":")[0] in LOCAL and (confirm := registry.remote_relay("fast")):
+                    try:
+                        confirm_raw = await asyncio.wait_for(
+                            registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
+                                              purpose="verify", model=confirm),
+                            VERIFY_DEADLINE,
+                        )
+                        cdone, cmissing = read_verdict(confirm_raw)
+                        cmissing = cmissing[:600]
+                        if (cdone or reconnect_only(history, answer, cmissing) or user_only(cmissing)
+                                or nothing_asked(objective, cmissing)):
+                            return True, ""
+                        return False, cmissing
+                    except Exception as e:
+                        log.info("vérification de confirmation impossible (%s) : %s", confirm, e)
             return done, missing
         except TimeoutError:
             # qwen3.5-9b local (rôle fast) réfléchissait au-delà du délai à chaque vérification : aucun verdict en trois
@@ -742,7 +837,10 @@ class AgentLoop:
 
         if pending:  # reprise après redémarrage pendant une question à l'utilisateur
             answer = await self.ask(pending["question"], pending.get("options"), pending["tool_call_id"])
-            msg = {"role": "tool", "tool_call_id": pending["tool_call_id"], "name": "ask_user", "content": f"Réponse de l'utilisateur : {answer}"}
+            # question du contrôle des actions : l'accord attend l'appel identique, refait par le modèle
+            name, content = trust.answered(self.run_id, pending["tool_call_id"], answer) or \
+                ("ask_user", f"Réponse de l'utilisateur : {answer}")
+            msg = {"role": "tool", "tool_call_id": pending["tool_call_id"], "name": name, "content": content}
             self.persist(msg)
             history = load_history(self.conv_id)
 
@@ -805,7 +903,7 @@ class AgentLoop:
             if not TRIVIAL.match(objective.strip()):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
                 done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user),
-                                             memories_section(system[1]))
+                                             memories_section(system[1]), relay_on_refusal=rejections >= 1)
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"

@@ -18,7 +18,7 @@ from .. import chrome
 from ..browser import manager
 from ..llm import registry
 from ..tools import TOOLS, load_builtin_tools
-from . import admin, chat, settings_routes
+from . import admin, chat, settings_routes, setup
 
 log = logging.getLogger("ely")
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -127,6 +127,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router)
     app.include_router(settings_routes.router)
     app.include_router(admin.router)
+    app.include_router(setup.router)
     app.include_router(chrome.router)
 
     @app.get("/api/health")
