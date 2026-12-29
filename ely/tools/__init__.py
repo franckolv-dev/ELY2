@@ -20,6 +20,7 @@ import httpx
 
 from ..config import ROOT, settings
 from ..db import db, now
+from ..vault import hide, passwords
 
 log = logging.getLogger("ely.tools")
 
@@ -264,15 +265,16 @@ async def execute(ctx: ToolContext, name: str, args: dict) -> ToolResult:
             res = ToolResult(uncertain(f"la connexion a été coupée pendant l'action ({e.__class__.__name__}: {e})"), is_error=True)
         else:
             res = ToolResult(f"Erreur dans {name} : {e.__class__.__name__}: {e}", is_error=True)
-    res.content = spill(ctx, name, res.content or "(aucune sortie)")
+    # Un mot de passe tapé par le navigateur peut être relu dans la page (« eval » sur le champ, tâche 588) : masqué avant
+    # d'atteindre le modèle, l'historique et le fichier des sorties longues.
+    hidden = passwords(ctx.user_id)
+    res.content = spill(ctx, name, hide(res.content or "(aucune sortie)", hidden))
     if t.untrusted:
         res.content = fence(name, res.content)
     if g.note:  # en fin d'une erreur : « Résultat incertain » doit rester en tête (agent/loop.py, uncertain_calls)
-        res.content = f"{res.content}\n{g.note}" if res.is_error else f"{g.note}\n{res.content}"
+        note = hide(g.note, hidden)
+        res.content = f"{res.content}\n{note}" if res.is_error else f"{note}\n{res.content}"
     try:
-        from ..vault import passwords
-
-        hidden = passwords(ctx.user_id)
         db.insert("tool_log", run_id=ctx.run_id, user_id=ctx.user_id, name=name, ok=int(ok),
                   ms=int((time.monotonic() - started) * 1000), error=hide(err, hidden)[:500],
                   args=json.dumps(redact(clean, hidden), ensure_ascii=False, default=str)[:1000], created_at=now())
@@ -292,12 +294,6 @@ def redact(args: Any, hidden: set[str] | frozenset = frozenset()) -> Any:
     if isinstance(args, dict):
         return {k: "••••" if k.lower() in SECRET_ARGS and v else redact(v, hidden) for k, v in args.items()}
     return hide(args, hidden) if isinstance(args, str) else args
-
-
-def hide(text: str, hidden: set[str] | frozenset) -> str:
-    for secret in hidden:
-        text = text.replace(secret, "••••")
-    return text
 
 
 def load_builtin_tools() -> None:

@@ -3,9 +3,11 @@ réservé à l'administrateur et sans secrets, fichiers jamais exécutés, exten
 protégées, premier compte créé sur la machine, invitations à usage unique."""
 from __future__ import annotations
 
+import html
 import io
 import json
 import zipfile
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -585,6 +587,53 @@ async def test_passwords_and_tokens_are_encrypted_at_rest(user, monkeypatch):
     assert not integrations.connected(user["id"], "email")
     r = await execute(ctx, "credentials", {"action": "get", "service": "doctolib"})
     assert not r.is_error and "ancien-clair" not in r.content
+
+
+async def test_a_password_read_back_from_a_page_never_reaches_the_model(user, monkeypatch):
+    """Tâche 588 : le modèle relisait par « eval » le champ que le navigateur venait de remplir ; le mot de passe
+    revenait en clair, puis restait dans l'historique. Masqué aussi en JSON, en adresse, et dans les sorties longues."""
+    from ely import vault
+
+    secret = 'Tr0ub4dor&"3é'
+    db.insert("credentials", user_id=user["id"], service="Digiposte", username="f", password=vault.seal(secret),
+              url="https://digiposte.fr", notes="", created_at=1, updated_at=1)
+    forms = [repr(secret), json.dumps({"v": secret}), json.dumps({"v": secret}, ensure_ascii=False), "?p=" + quote(secret, safe=""),
+             html.escape(secret)]
+
+    async def page(ctx, **kw):
+        return "\n".join(forms) + " fin" + " x" * 20_000
+
+    monkeypatch.setattr(TOOLS["recall"], "func", page)
+    ctx = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+    r = await execute(ctx, "recall", {"query": "champ"})
+    spilled = "".join(f.read_text() for f in (ctx.workspace / ".sorties").iterdir())
+    for text in (r.content, spilled):
+        assert "Tr0ub4dor" not in text and text.count("••••") == len(forms) and "fin" in text
+
+
+async def test_old_messages_are_sent_without_the_passwords_they_contain(fake, user):
+    """L'historique d'avant le masquage part sans mot de passe ; ce que la personne vient d'écrire reste lisible, pour
+    enregistrer le même mot de passe ailleurs. Un résumé ou un contrôle, lui, n'en a jamais besoin."""
+    from ely import vault
+    from ely.llm import registry
+
+    db.insert("credentials", user_id=user["id"], service="Digiposte", username="f", password=vault.seal("Tr0ub4dor-3"),
+              url="https://digiposte.fr", notes="", created_at=1, updated_at=1)
+    image = {"type": "image", "media_type": "image/png", "data": "AAAA"}
+    history = [{"role": "user", "content": [{"type": "text", "text": "Enregistre Tr0ub4dor-3 pour Impots"}, image]},
+               {"role": "assistant", "content": "Je tape Tr0ub4dor-3", "thinking": [{"signature": "s"}],
+                "tool_calls": [{"id": "c1", "name": "browser", "arguments": {"action": "type", "text": "Tr0ub4dor-3"}}]},
+               {"role": "tool", "tool_call_id": "c1", "name": "browser", "content": "{'value': 'Tr0ub4dor-3'}"}]
+    before = json.dumps(history)
+    fake.script = lambda model, system, messages, tools: "ok"
+    await registry.chat(system=["Souvenir : Tr0ub4dor-3"], messages=history, user_id=user["id"])
+    sent = fake.calls[-1]
+    assert sent["messages"][0] == history[0]
+    assert "Tr0ub4dor" not in json.dumps([sent["system"], sent["messages"][1:]])
+    assert sent["messages"][1]["thinking"] == [{"signature": "s"}]
+    assert json.dumps(history) == before  # la copie seule est masquée
+    await registry.complete("Résume : Tr0ub4dor-3", user_id=user["id"])
+    assert "Tr0ub4dor" not in json.dumps(fake.calls[-1]["messages"])
 
 
 async def test_an_oversized_upload_or_a_full_disk_is_refused_before_writing(client, user, monkeypatch):

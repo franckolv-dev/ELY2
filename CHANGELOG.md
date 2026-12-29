@@ -12,6 +12,12 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Mots de passe du coffre
+- **Un modèle ne peut plus relire un mot de passe.** Après la saisie dans une page, il suffisait de relire le champ pour
+  l'obtenir en clair ; il restait ensuite dans l'historique et partait chez le fournisseur du modèle. Les mots de passe
+  du coffre sont maintenant masqués dans tout résultat d'outil et dans ce qui est envoyé aux modèles, anciens messages
+  compris. Seul un message où vous l'écrivez vous-même reste lisible par l'agent.
+
 ### Suivi d'un modèle local
 - **Ely montre où en est Qwen.** Avec llama.cpp, sous « Ely réfléchit » : « Lecture : 45 % de 8 953 tokens », puis
   « Écriture : 320 tokens, 41/s », y compris pendant le contrôle de l'objectif et le résumé du contexte. La longueur

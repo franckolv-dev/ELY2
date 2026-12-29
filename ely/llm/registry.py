@@ -20,6 +20,7 @@ import re
 import time
 from typing import Awaitable, Callable
 
+from .. import vault
 from ..config import settings
 from ..db import db, now
 from . import claude_agent
@@ -297,6 +298,10 @@ class Registry:
                    effort: str | None = None, user_id: int | None = None, purpose: str = "agent",
                    on_switch: Callable[[str, str], Awaitable[None]] | None = None) -> LLMResponse:
         effort = effort or self.effort(role)
+        if user_id:
+            hidden = vault.passwords(user_id)
+            system = [vault.hide(s, hidden) for s in system]
+            messages = vault.hide_messages(messages, hidden, keep_user=purpose == "agent")
         await self.ensure_catalog()
         chain = self.chain(role, model)
         if not chain:  # LM Studio pas encore prêt : réessayable, il sera revérifié à l'essai suivant
