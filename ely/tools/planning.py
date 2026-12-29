@@ -39,7 +39,7 @@ def _next_run(cron: str, when: str, tz: str) -> float:
 action=create : instruction (ce que tu devras faire, formulé de façon autonome) + when (date/heure locale ISO, une fois)
 ou cron (récurrent, 5 champs, heure locale, ex. « 0 8 * * 1-5 » = jours ouvrés à 8 h).
 action=update(id, instruction?, when?, cron?) : pour préciser ou corriger une tâche existante, jamais une deuxième tâche.
-action=list · action=cancel(id).""",
+action=list (début de chaque tâche) · list(id) : instruction entière, à lire avant un update · action=cancel(id).""",
       {"action": {"type": "string", "enum": ["create", "update", "list", "cancel"]}, "instruction": {"type": "string"},
        "when": {"type": "string"}, "cron": {"type": "string"}, "id": {"type": "integer"},
        "distinct": {"type": "boolean", "description": "create : autre tâche que celle déjà prévue au même horaire"}},
@@ -48,6 +48,12 @@ async def schedule(ctx: ToolContext, action: str, instruction: str = "", when: s
                    distinct: bool = False) -> ToolResult:
     tz = user_tz(ctx.user)
     cron = " ".join((cron or "").split())
+    if action == "list" and id is not None:  # texte entier : indispensable pour corriger une routine sans en perdre
+        row = db.one("SELECT * FROM schedules WHERE id = ? AND user_id = ? AND enabled = 1", (id, ctx.user_id))
+        if not row:
+            return ToolResult(f"Tâche #{id} introuvable (action=list pour les voir).", is_error=True)
+        return ToolResult(f"#{id} {'(' + row['cron'] + ') ' if row['cron'] else ''}prochaine : "
+                          f"{_when_text(row['next_run'], tz)}\n{row['instruction']}")
     if action == "list":
         rows = db.all("SELECT * FROM schedules WHERE user_id = ? AND enabled = 1 ORDER BY next_run", (ctx.user_id,))
         if not rows:

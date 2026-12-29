@@ -151,6 +151,25 @@ async def test_schedule_and_scheduler(fake, ctx):
     await asyncio.sleep(0.3)
 
 
+async def test_a_long_schedule_can_be_read_in_full(ctx):
+    """La liste n'affiche que le début d'une routine ; avec son id, l'instruction entière est rendue, et seulement
+    à son propriétaire."""
+    from ely import auth
+
+    text = "Nettoyer Gmail. " + "Vérifier chaque catégorie. " * 60 + "FIN DE LA ROUTINE"
+    r = await execute(ctx, "schedule", {"action": "create", "instruction": text, "cron": "7 3 * * *"})
+    assert not r.is_error, r.content
+    sid = db.val("SELECT id FROM schedules WHERE user_id = ? AND cron = '7 3 * * *'", (ctx.user_id,))
+    assert "FIN DE LA ROUTINE" not in (await execute(ctx, "schedule", {"action": "list"})).content
+    r = await execute(ctx, "schedule", {"action": "list", "id": sid})
+    assert not r.is_error and text in r.content and "7 3 * * *" in r.content, r.content
+    lea = auth.create_user("lea-routine@x.fr", "Léa", "motdepasse")
+    other = db.insert("schedules", user_id=lea["id"], conversation_id=None, instruction="Secret de Léa", cron="0 5 * * *",
+                      next_run=9e9, enabled=1, created_at=0)
+    r = await execute(ctx, "schedule", {"action": "list", "id": other})
+    assert r.is_error and "Secret de Léa" not in r.content
+
+
 async def test_rephrased_schedule_updates_the_task_instead_of_duplicating_it(ctx):
     """« Chaque matin à 9 h… » redemandé, précisé ou reformulé : une seule tâche, mise à jour."""
     def active():

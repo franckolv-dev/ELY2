@@ -356,6 +356,10 @@ chaque tâche (effet immédiat). action=get · set(content : liste markdown comp
 async def ely_guidelines(ctx: ToolContext, action: str, content: str = "") -> ToolResult:
     if action == "get":
         return ToolResult(db.get_setting("learned_guidelines", "") or "(aucune leçon)")
-    db.set_setting("learned_guidelines", content.strip()[:6000])
-    db.insert("improvements", kind="guidelines", title="Leçons mises à jour", diff=content[:6000], status="applied", created_at=now())
+    content = content.strip()
+    if len(content) > 6000:  # coupées en silence, les dernières leçons se perdaient au milieu d'une phrase
+        return ToolResult(f"Leçons trop longues : {len(content)} caractères, maximum 6000. Rien n'est modifié : "
+                          "condense la liste puis recommence.", is_error=True)
+    db.set_setting("learned_guidelines", content)
+    db.insert("improvements", kind="guidelines", title="Leçons mises à jour", diff=content, status="applied", created_at=now())
     return ToolResult("Leçons mises à jour : elles s'appliquent dès la prochaine tâche.")
