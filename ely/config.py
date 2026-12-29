@@ -91,6 +91,7 @@ class Settings:
     ely_github_token: str = field(default_factory=lambda: _env("ELY_GITHUB_TOKEN"))
     lmstudio_url: str = field(default_factory=lambda: _env("LMSTUDIO_BASE_URL", "http://localhost:1234/v1").rstrip("/"))
     ollama_url: str = field(default_factory=lambda: _env("OLLAMA_BASE_URL").rstrip("/"))
+    llamacpp_url: str = field(default_factory=lambda: _env("LLAMACPP_BASE_URL").rstrip("/"))
     custom_openai_url: str = field(default_factory=lambda: _env("CUSTOM_OPENAI_BASE_URL").rstrip("/"))
     custom_openai_key: str = field(default_factory=lambda: _env("CUSTOM_OPENAI_API_KEY"))
 

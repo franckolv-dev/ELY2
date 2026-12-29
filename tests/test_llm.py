@@ -41,6 +41,10 @@ async def openai_chat(request: Request):
     if body["model"] == "trop-court":  # LM Studio : l'erreur arrive dans le flux, après un HTTP 200
         err = {"error": {"message": "Input does not fit in context length. The input has 87573 tokens"}}
         return sse([f"data: {json.dumps(err)}\n\n"])
+    if body["model"] == "qwen4-trop-long":  # réponse réelle de llama-server
+        return JSONResponse({"error": {"code": 400, "type": "exceed_context_size_error", "n_prompt_tokens": 70000, "n_ctx": 65536,
+                                       "message": "request (70000 tokens) exceeds the available context size (65536 tokens), "
+                                                  "try increasing it"}}, status_code=400)
     if body["model"] == "muet":  # LM Studio figé : la requête est acceptée, puis plus rien
         import asyncio
 
@@ -75,6 +79,12 @@ async def openai_chat(request: Request):
 @mock.get("/v1/models")
 async def models():
     return {"data": [{"id": "qwen3"}, {"id": "text-embedding-nomic"}]}
+
+
+@mock.get("/llamacpp/v1/models")
+async def llamacpp_models():  # réponse réelle de llama-server, champs inutiles en moins
+    return {"object": "list", "data": [{"id": "qwen4-35b-a3b", "object": "model", "owned_by": "llamacpp",
+                                        "meta": {"n_ctx": 65536, "n_ctx_train": 262144}}]}
 
 
 @mock.post("/v1/embeddings")
@@ -375,3 +385,58 @@ def test_memory_prefers_a_multilingual_embedding_model(fake):
     assert registry.resolve("embed") == "lmstudio:text-embedding-qwen3-embedding-0.6b"
     registry.catalog["lmstudio"] = [ModelInfo(id="qwen/qwen3.5-9b", provider="lmstudio"), nomic]
     assert registry.resolve("embed") == "lmstudio:text-embedding-nomic-embed-text-v1.5@q8_0"
+
+
+async def test_llamacpp_reports_the_context_it_was_started_with(server):
+    """llama-server annonce le contexte réellement chargé (meta.n_ctx) : en croyant disposer de 128 000 tokens, Ely ne
+    condenserait l'historique qu'après des refus."""
+    p = OpenAICompatProvider("llamacpp", f"{server}/llamacpp/v1", "")
+    assert [m.context for m in await p.list_models()] == [65536]
+
+
+async def test_llamacpp_context_overflow_is_recognized(server):
+    """Son message (« exceeds the available context size ») doit faire condenser l'historique, pas abandonner le modèle."""
+    p = OpenAICompatProvider("llamacpp", f"{server}/v1", "")
+    with pytest.raises(LLMError) as e:
+        await p.chat("qwen4-trop-long", [], [{"role": "user", "content": "x"}])
+    assert e.value.kind == "context"
+
+
+async def test_llamacpp_is_configured_by_its_address_and_counts_as_local(server, fake, monkeypatch):
+    """Local et gratuit : choisi d'office quand il est seul, écarté tant qu'il ne répond pas, et jamais pris pour un
+    relais distant quand un modèle local est bloqué."""
+    from ely import config
+    from ely.db import db
+    from ely.llm import registry
+
+    monkeypatch.setenv("LLAMACPP_BASE_URL", f"{server}/llamacpp/v1/")
+    monkeypatch.setattr(config.settings, "llamacpp_url", config.Settings().llamacpp_url)
+    monkeypatch.setattr(config.settings, "lmstudio_url", "")
+    registry.build_providers()
+    await registry.refresh()
+    db.set_setting("model_main", "auto")
+    db.set_setting("model_fast", "auto")
+    db.set_setting("model_local", "auto")
+    assert registry.resolve("main") == registry.resolve("local") == "llamacpp:qwen4-35b-a3b"
+    assert registry.remote_relay("main") is None
+    registry.status["llamacpp"] = "injoignable : éteint"
+    assert registry.resolve("main") is None and registry.unreachable_local() == ["llamacpp"]
+
+
+async def test_a_scheduled_task_on_llamacpp_starts_on_the_strong_model(fake, user):
+    """Les routines gardent leur règle : modèle d'escalade dès le départ quand le principal est local."""
+    from conftest import FakeProvider, new_conversation, wait_idle
+
+    from ely.agent.runner import runner
+    from ely.db import db
+    from ely.llm import registry
+
+    local = FakeProvider("llamacpp")
+    local.script = fake.script = lambda **k: '{"done": true, "missing": ""}'
+    registry.providers["llamacpp"], registry.catalog["llamacpp"], registry.status["llamacpp"] = local, local.models, "ok"
+    db.set_setting("model_main", "llamacpp:agent")
+    db.set_setting("model_strong", "fake:agent")
+    cid = new_conversation(user)
+    await runner.submit(user, cid, "[Tâche planifiée #1] Relève les actualités", kind="scheduled")
+    await wait_idle(cid)
+    assert not local.calls and any(c["model"] == "agent" for c in fake.calls)

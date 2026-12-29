@@ -159,6 +159,13 @@ On an M1 Max with 32 GB, these work well:
 ⚠️ **Set the model's context length to at least 32,768 tokens** in LM Studio: the default, often 4,096, is too short
 for an agent. Ely flags it in Settings → Models if that's the case.
 
+### Qwen 4 with llama.cpp
+
+Qwen4-35B-A3B fits on a 32 GB Mac only if its n-gram table (11.5 GB) stays on the SSD, which llama.cpp does and
+LM Studio doesn't. `brew install llama.cpp`, download the `UD-IQ4_XS` GGUF into `~/llm-models`, run `scripts/qwen4.sh`,
+then add `LLAMACPP_BASE_URL=http://127.0.0.1:8091/v1` to `.env`. It needs about 21 GB of free memory: don't give a large
+LM Studio model any other role. It works best with a cloud model as the controller (the "fast" role) and for escalation.
+
 For the agent work itself (several tools, long procedures), a cloud model remains far more reliable:
 by default Ely uses **Claude Opus 5** if an Anthropic key is present, otherwise the best model available among your keys.
 
@@ -304,7 +311,7 @@ With an API key, Claude is billed per token: Ely never picks it on its own, you 
 
 - **Providers**: Anthropic (native API: prompt caching, adaptive thinking, server-side fallback on refusal),
   and every OpenAI-compatible service: OpenAI, Gemini, Mistral, DeepSeek, OpenRouter, Groq, xAI, Moonshot, Qwen,
-  Zhipu, Cerebras, Together, LM Studio, Ollama, or any custom endpoint.
+  Zhipu, Cerebras, Together, LM Studio, llama.cpp, Ollama, or any custom endpoint.
 - **ChatGPT subscription**: GPT on your plan, no per-token billing. On the Mac: `codex login` (OpenAI's Codex
   CLI), then Settings → Models → "Import". Unofficial mechanism, subject to your plan's limits.
 - **Gemini**: through the API key (`GEMINI_API_KEY`). The Google AI Pro plan can no longer be used outside Google's
@@ -377,7 +384,7 @@ extension/    "Ely for Chrome" (MV3, no build step)
 voice/xtts/   local voice service: XTTS-v2 and cloned voice, on the Mac (port 8020)
 tests/        loop, tools, real browser, real Chrome extension, adapters (fake OpenAI/Anthropic servers),
               API, MCP, self-modification, security, stability (about 200 behaviour tests)
-scripts/      mock_llm.py (fake model to try without tokens), e2e_ui.py (full interface walkthrough)
+scripts/      qwen4.sh (runs Qwen 4 with llama.cpp), mock_llm.py (fake model to try without tokens), e2e_ui.py (full interface walkthrough)
 ```
 
 Data: `data/` (`ely.db` database, files, browser profiles, plugins, `secret.key`). Backing up this folder is enough.
