@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
 import re
-from urllib.parse import urlsplit
+from html import escape
+from urllib.parse import quote, quote_plus, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -89,9 +91,40 @@ def unseal(text: str) -> str:
 
 
 def passwords(user_id: int) -> set[str]:
-    """Mots de passe du coffre de la personne, pour les masquer dans les journaux."""
+    """Mots de passe du coffre de la personne, pour les masquer (journaux, résultats d'outils, envois aux modèles)."""
     rows = db.all("SELECT password FROM credentials WHERE user_id = ? AND password != ''", (user_id,))
     return {p for p in (unseal(r["password"]) for r in rows) if len(p) >= 4}
+
+
+def hide(text: str, hidden: set[str] | frozenset) -> str:
+    """Masque les mots de passe, aussi sous la forme qu'ils prennent dans du JSON, une adresse ou une page HTML."""
+    for secret in sorted(hidden, key=len, reverse=True):
+        for form in {secret, json.dumps(secret, ensure_ascii=False)[1:-1], json.dumps(secret)[1:-1],
+                     quote(secret, safe=""), quote_plus(secret), escape(secret)}:
+            text = text.replace(form, "••••")
+    return text
+
+
+def hide_messages(messages: list[dict], hidden: set[str], keep_user: bool) -> list[dict]:
+    """Copie des messages sans mot de passe du coffre. `keep_user` : ce que la personne écrit elle-même reste lisible,
+    sinon elle ne pourrait plus enregistrer le même mot de passe pour un autre service."""
+    def clean(v):
+        if isinstance(v, str):
+            return hide(v, hidden)
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        return {k: clean(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+    out = []
+    for m in messages if hidden else []:
+        if not (keep_user and m["role"] == "user" and not m.get("kind")):
+            m = dict(m)  # images et réflexion signée par le fournisseur repartent telles quelles
+            c = m.get("content")
+            m["content"] = [p if p.get("type") == "image" else clean(p) for p in c] if isinstance(c, list) else clean(c)
+            if m.get("tool_calls"):
+                m["tool_calls"] = [{**tc, "arguments": clean(tc.get("arguments", {}))} for tc in m["tool_calls"]]
+        out.append(m)
+    return out if hidden else messages
 
 
 def clear_provider(provider: str) -> bool:
