@@ -95,6 +95,19 @@ async def test_guidelines_are_injected(dev_ctx):
     db.set_setting("learned_guidelines", "")
 
 
+async def test_too_long_guidelines_are_refused_not_cut(dev_ctx):
+    """Au-delà de 6000 caractères, les leçons étaient coupées en pleine phrase sans que personne ne le sache."""
+    db.set_setting("learned_guidelines", "- Leçon d'origine.")
+    try:
+        r = await execute(dev_ctx, "ely_guidelines", {"action": "set", "content": "x" * 6001})
+        assert r.is_error and "6001" in r.content, r.content
+        assert db.get_setting("learned_guidelines") == "- Leçon d'origine."
+        r = await execute(dev_ctx, "ely_guidelines", {"action": "set", "content": "x" * 6000})
+        assert not r.is_error and db.get_setting("learned_guidelines") == "x" * 6000
+    finally:
+        db.set_setting("learned_guidelines", "")
+
+
 async def test_metrics_report(dev_ctx):
     r = await execute(dev_ctx, "ely_metrics", {"days": 30})
     assert "Performances d'Ely" in r.content
