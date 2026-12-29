@@ -443,7 +443,8 @@ def read_verdict(raw: str) -> tuple[bool, str]:
 
 
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
-                 memories: str = "", relay_on_refusal: bool = False) -> tuple[bool | None, str]:
+                 memories: str = "", relay_on_refusal: bool = False,
+                 on_delta=None) -> tuple[bool | None, str]:
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
@@ -511,7 +512,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
         try:
             left = deadline - asyncio.get_running_loop().time()
             raw = await asyncio.wait_for(registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                                           purpose="verify", model=relay), max(left, 0.01))
+                                                           purpose="verify", model=relay, on_delta=on_delta), max(left, 0.01))
             done, missing = read_verdict(raw)
             missing = missing[:600]
             if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
@@ -527,7 +528,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                     try:
                         confirm_raw = await asyncio.wait_for(
                             registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                              purpose="verify", model=confirm),
+                                              purpose="verify", model=confirm, on_delta=on_delta),
                             VERIFY_DEADLINE,
                         )
                         cdone, cmissing = read_verdict(confirm_raw)
@@ -583,7 +584,7 @@ def elide(history: list[dict], keep_last: int = 8) -> bool:
     return changed
 
 
-async def summarize(msgs: list[dict], user_id: int) -> str:
+async def summarize(msgs: list[dict], user_id: int, on_delta=None) -> str:
     text = []
     for m in msgs:
         if m["role"] == "tool":
@@ -597,7 +598,7 @@ async def summarize(msgs: list[dict], user_id: int) -> str:
     prompt = ("Résume cet échange entre un utilisateur et son agent Ely pour que l'agent puisse continuer sans rien perdre : "
               "demandes, décisions, informations obtenues (noms, dates, adresses, identifiants de rendez-vous, liens, fichiers), "
               "actions réussies, actions échouées et pourquoi, ce qui reste à faire. Sois factuel et dense (max 400 mots).\n\n" + body)
-    return await registry.complete(prompt, role="fast", max_tokens=1500, user_id=user_id, purpose="compaction")
+    return await registry.complete(prompt, role="fast", max_tokens=1500, user_id=user_id, purpose="compaction", on_delta=on_delta)
 
 
 # ---------------------------------------------------------------------- boucle
@@ -734,8 +735,15 @@ class AgentLoop:
             await self.escalate(f"Claude {CLAUDE_NAMES[asked]} n'est pas encore relié à Ely, modèle fort à la place")
 
     # ---------------------------------------------------------------- appel modèle
+    async def on_progress(self, kind: str, data) -> None:
+        """Avancement d'un modèle local ; seul relayé pour un contrôle ou un résumé, dont le texte ne s'affiche pas."""
+        if kind == "progress":
+            await self.emit("progress", data)
+
     async def call_model(self, system: list[str], history: list[dict], schemas: list[dict] | None, model: str | None):
         async def on_delta(kind: str, text: str) -> None:
+            if kind == "progress":
+                return await self.on_progress(kind, text)
             await self.emit("delta", {"kind": kind, "text": text})
 
         async def on_switch(ref: str, reason: str) -> None:
@@ -801,7 +809,7 @@ class AgentLoop:
             return
         await self.emit("status", {"status": "running", "detail": "Résumé du contexte…"})
         try:
-            summary = await summarize(history[:cut], self.user["id"])
+            summary = await summarize(history[:cut], self.user["id"], self.on_progress)
             if not isinstance(summary, str) or not summary.strip():
                 # Un fournisseur peut répondre sans texte : ce n'est pas un
                 # résumé et ne doit jamais faire avancer summary_upto.
@@ -927,7 +935,7 @@ class AgentLoop:
             if not TRIVIAL.match(objective.strip()):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
                 done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user),
-                                             memories_section(system[1]), relay_on_refusal=rejections >= 1)
+                                             memories_section(system[1]), relay_on_refusal=rejections >= 1, on_delta=self.on_progress)
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"

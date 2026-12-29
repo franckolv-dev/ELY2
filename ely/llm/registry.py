@@ -106,6 +106,10 @@ def think_limit(on_delta: DeltaCallback) -> DeltaCallback:
 
     async def guarded(kind: str, text: str) -> None:
         nonlocal wrote
+        if kind == "progress":  # avancement seul : ni réflexion, ni réponse
+            if on_delta:
+                await on_delta(kind, text)
+            return
         wrote = wrote or kind != "thinking"
         if not wrote and time.monotonic() - start > THINK_DEADLINE:
             raise LLMError(f"réflexion sans réponse depuis {THINK_DEADLINE / 60:.0f} min", retryable=True, kind="timeout")
@@ -353,7 +357,8 @@ class Registry:
         raise LLMError("Aucun modèle n'a pu répondre : " + " | ".join(errors[-4:]), retryable=transient)
 
     async def complete(self, prompt: str, *, role: str = "fast", system: str = "", max_tokens: int = 4000,
-                       user_id: int | None = None, purpose: str = "background", model: str | None = None) -> str:
+                       user_id: int | None = None, purpose: str = "background", model: str | None = None,
+                       on_delta: DeltaCallback = None) -> str:
         chosen = model
         if not chosen:
             chain = self.chain(role)
@@ -363,7 +368,7 @@ class Registry:
             if chain and all(r.partition(":")[0] in LOCAL and self.stalled.get(r, 0) > now_t for r in chain):
                 chosen = self.remote_relay(role)
         args = dict(role=role, model=chosen, system=[system] if system else [], max_tokens=max_tokens,
-                    messages=[{"role": "user", "content": prompt}], effort="low", user_id=user_id, purpose=purpose)
+                    messages=[{"role": "user", "content": prompt}], effort="low", user_id=user_id, purpose=purpose, on_delta=on_delta)
         resp = await self.chat(**args)
         if not resp.text:
             # petit modèle local qui épuise son budget à réfléchir sans rien écrire : un autre modèle disponible répond,

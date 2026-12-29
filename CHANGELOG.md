@@ -12,6 +12,11 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Suivi d'un modèle local
+- **Ely montre où en est Qwen.** Avec llama.cpp, sous « Ely réfléchit » : « Lecture : 45 % de 8 953 tokens », puis
+  « Écriture : 320 tokens, 41/s », y compris pendant le contrôle de l'objectif et le résumé du contexte. La longueur
+  d'une réponse n'étant pas connue d'avance, l'écriture n'a pas de pourcentage.
+
 ### Contrôleur d'objectif
 - **Fin des bonnes réponses refusées à cause d'un résultat coupé.** Le contrôleur ne voyait que 350 caractères de l'agenda
   ou des souvenirs et déclarait inventé un rendez-vous situé plus loin, d'où une relance et une escalade inutiles. Il en

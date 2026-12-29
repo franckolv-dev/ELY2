@@ -370,7 +370,7 @@ function App() {
         const active = new Set(ev.states.map((s) => s.conversation_id));
         setLive((l) => {
           const n = {};
-          for (const [k, v] of Object.entries(l)) n[k] = { ...v, status: "idle", partial: "", thinking: "", ask: null, detail: "", activity: "", notice: "" };
+          for (const [k, v] of Object.entries(l)) n[k] = { ...v, status: "idle", partial: "", thinking: "", ask: null, detail: "", activity: "", notice: "", progress: null };
           for (const s of ev.states) n[s.conversation_id] = { ...(n[s.conversation_id] || {}), ...s, since: l[s.conversation_id]?.since || Date.now() };
           return n;
         });
@@ -399,7 +399,7 @@ function App() {
         });
         if (m.role === "assistant") {
           deltaBuf.current = {};
-          upd(cid, (s) => ({ ...s, partial: "", thinking: "" }));
+          upd(cid, (s) => ({ ...s, partial: "", thinking: "", progress: null }));
           if (!m.tool_calls?.length && m.content && m.kind !== "note" && cid === curRef.current) {
             const again = handsRef.current;
             if (again || localStorage.getItem("ely-read") === "1") speak(m.content, () => again && setVoiceTick((x) => x + 1));
@@ -413,20 +413,21 @@ function App() {
         });
         break;
       }
-      case "stream_reset": upd(cid, (s) => ({ ...s, partial: "" })); break;
+      case "stream_reset": upd(cid, (s) => ({ ...s, partial: "", progress: null })); break;
+      case "progress": upd(cid, (s) => ({ ...s, progress: ev })); break;
       case "status":
-        upd(cid, (s) => ({ ...s, status: ev.status === "retrying" ? "running" : ev.status, detail: ev.detail || "", since: s.since || Date.now(),
+        upd(cid, (s) => ({ ...s, status: ev.status === "retrying" ? "running" : ev.status, detail: ev.detail || "", progress: null, since: s.since || Date.now(),
           ask: ev.status === "waiting_user" ? s.ask : null }));
         setConvs((l) => l.map((c) => (c.id === cid ? { ...c, status: "running" } : c)));
         break;
-      case "tool_start": upd(cid, (s) => ({ ...s, activity: ev.sub ? t("thread.subagent", { n: ev.sub, a: ev.label }) : ev.label, detail: "" })); break;
+      case "tool_start": upd(cid, (s) => ({ ...s, activity: ev.sub ? t("thread.subagent", { n: ev.sub, a: ev.label }) : ev.label, detail: "", progress: null })); break;
       case "ask_user":
         upd(cid, (s) => ({ ...s, status: "waiting_user", ask: ev }));
         if (cid === curRef.current && handsRef.current) speak(ev.question, () => setVoiceTick((x) => x + 1));
         break;
       case "model": if (ev.reason) { upd(cid, (s) => ({ ...s, notice: `${ev.reason}` })); } break;
       case "run_end":
-        upd(cid, (s) => ({ ...s, status: "idle", partial: "", thinking: "", ask: null, detail: "", activity: "", notice: "" }));
+        upd(cid, (s) => ({ ...s, status: "idle", partial: "", thinking: "", ask: null, detail: "", activity: "", notice: "", progress: null }));
         setConvs((l) => l.map((c) => (c.id === cid ? { ...c, status: "idle" } : c)));
         break;
       case "title": setConvs((l) => l.map((c) => (c.id === cid ? { ...c, title: ev.title } : c))); break;

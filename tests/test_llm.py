@@ -57,6 +57,13 @@ async def openai_chat(request: Request):
                 yield f"data: {json.dumps({'choices': [{'delta': {'content': 'encore '}}]})}\n\n"
                 await asyncio.sleep(0.02)
         return StreamingResponse(endless(), media_type="text/event-stream")
+    if body["model"] == "qwen4-35b-a3b":  # flux réel de llama-server : lecture de la demande, puis écriture
+        speed = {"prompt_n": 2000, "predicted_per_second": 41.02}
+        qchunks = [{"choices": [{"delta": {"content": None}}], "timings": {"predicted_n": 0, "predicted_per_second": 0.0},
+                    "prompt_progress": {"total": 10000, "cache": 8000, "processed": n, "time_ms": 1}} for n in (8000, 9000, 10000)]
+        qchunks += [{"choices": [{"delta": {"reasoning_content": "a"}}], "timings": {**speed, "predicted_n": n}} for n in range(1, 40)]
+        qchunks += [{"choices": [{"delta": {"content": "Voilà."}, "finish_reason": "stop"}], "timings": {**speed, "predicted_n": 40}}]
+        return sse([f"data: {json.dumps(c)}\n\n" for c in qchunks] + ["data: [DONE]\n\n"])
     if body["model"] == "gemini-multi-usage":  # Gemini renvoie usage sur chaque chunk (parfois 0 en fin de flux)
         gchunks = [
             {"choices": [{"delta": {"content": "Salut"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 1}},
@@ -392,6 +399,33 @@ async def test_llamacpp_reports_the_context_it_was_started_with(server):
     condenserait l'historique qu'après des refus."""
     p = OpenAICompatProvider("llamacpp", f"{server}/llamacpp/v1", "")
     assert [m.context for m in await p.list_models()] == [65536]
+
+
+async def _progress(server, name):
+    seen = []
+
+    async def on_delta(kind, data):
+        if kind == "progress":
+            seen.append(data)
+
+    p = OpenAICompatProvider(name, f"{server}/v1", "")
+    resp = await p.chat("qwen4-35b-a3b", ["s"], [{"role": "user", "content": "?"}], on_delta=on_delta)
+    assert resp.text == "Voilà."
+    return seen
+
+
+async def test_llamacpp_tells_how_far_it_is(server):
+    """La part lue ne compte pas ce que le cache avait déjà ; l'écriture n'est pas transmise à chaque token."""
+    seen = await _progress(server, "llamacpp")
+    assert received["openai"]["return_progress"] and received["openai"]["timings_per_token"]
+    assert [(p["percent"], p["tokens"]) for p in seen if p["phase"] == "read"] == [(0, 2000), (50, 2000), (100, 2000)]
+    written = [p for p in seen if p["phase"] == "write"]
+    assert written[0] == {"phase": "write", "tokens": 1, "speed": 41} and len(written) < 5
+
+
+async def test_other_providers_are_not_asked_for_progress(server):
+    assert await _progress(server, "lmstudio") == []
+    assert "return_progress" not in received["openai"] and "timings_per_token" not in received["openai"]
 
 
 async def test_llamacpp_context_overflow_is_recognized(server):

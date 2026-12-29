@@ -287,6 +287,22 @@ async def test_a_local_model_that_only_thinks_hands_over_without_waiting_for_the
     assert "thinking" in seen and registry.stalled.get("lmstudio:gemma-4-12b", 0) > time.time()
 
 
+async def test_reading_a_long_request_is_not_mistaken_for_endless_thinking(monkeypatch):
+    """L'avancement de la lecture passe même après le délai de réflexion, sans compter comme une réponse écrite."""
+    monkeypatch.setattr(registry_module, "THINK_DEADLINE", 0)
+    seen = []
+
+    async def on_delta(kind, data):
+        seen.append(kind)
+
+    guarded = registry_module.think_limit(on_delta)
+    await asyncio.sleep(0.01)
+    await guarded("progress", {"phase": "read", "percent": 50, "tokens": 9000})
+    assert seen == ["progress"]
+    with pytest.raises(LLMError):
+        await guarded("thinking", "hmm")
+
+
 class _LateLMStudio:
     """LM Studio lancé après Ely : un vrai serveur HTTP qui démarre quand on le décide."""
 

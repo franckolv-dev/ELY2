@@ -83,6 +83,7 @@ const FR = {
   "thread.toReview": "· {n} à revoir", "thread.goalNotMet": "Objectif non atteint", "thread.scheduled": "Tâche planifiée",
   "thread.relaunch": "Mission relancée",
   "thread.model": "Modèle", "thread.question": "Question", "thread.askFoot": "Répondez ci-dessous, Ely reprendra aussitôt.",
+  "thread.reading": "Lecture : {p} % de {n} tokens", "thread.writing": "Écriture : {n} tokens, {v}/s",
   "thread.thinking": "Ely réfléchit", "thread.working": "Ely travaille · {a}", "thread.subagent": "sous-agent {n} · {a}",
   "thread.earlier": "Afficher les messages précédents", "thread.stop": "Arrêter", "thread.sec": "{s} s", "thread.min": "{m} min", "thread.minSec": "{m} min {s} s",
   // navigateur en direct
@@ -332,6 +333,7 @@ const EN = {
   "thread.toReview": "· {n} to review", "thread.goalNotMet": "Goal not reached", "thread.scheduled": "Scheduled task",
   "thread.relaunch": "Mission restarted",
   "thread.model": "Model", "thread.question": "Question", "thread.askFoot": "Reply below and Ely will resume right away.",
+  "thread.reading": "Reading: {p}% of {n} tokens", "thread.writing": "Writing: {n} tokens, {v}/s",
   "thread.thinking": "Ely is thinking", "thread.working": "Ely is working · {a}", "thread.subagent": "sub-agent {n} · {a}",
   "thread.earlier": "Show earlier messages", "thread.stop": "Stop", "thread.sec": "{s} s", "thread.min": "{m} min", "thread.minSec": "{m} min {s} s",
   "live.label": "Browser", "live.refresh": "Refresh", "live.empty1": "Ely's browser will show up here as soon as she uses it.",
