@@ -1279,6 +1279,44 @@ def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
     assert "'url': 'https://mail.google.com" not in loop.action_log(history)
 
 
+def _agenda(count):
+    """Résultat de calendar_list tel que rendu à l'agent : le dernier événement est le plus récent."""
+    lines = [f"[evenement{i:02d}abcdefghijklmnop] 2026-{i + 1:02d}-10 09:00 → 09:30 : Consultation Dr Martin · 12 rue des Lilas, Poitiers"
+             for i in range(count)]
+    result = f"{count} événement(s) :\n" + "\n".join(lines)
+    return [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "calendar_list", "arguments": {"query": "Martin"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "calendar_list", "content": result},
+    ]
+
+
+def test_action_log_keeps_last_calendar_event():
+    """Tâche 584 : l'agenda coupé à 350 car. cachait le rendez-vous le plus récent, bonne réponse refusée."""
+    from ely.agent import loop
+
+    log = loop.action_log(_agenda(6))
+    assert "2026-06-10 09:00" in log
+    assert "coupé" not in log
+
+
+def test_action_log_marks_cut_results():
+    """Un résultat trop long est signalé comme coupé : le contrôleur ne doit pas conclure à une absence."""
+    from ely.agent import loop
+
+    log = loop.action_log(_agenda(12))
+    assert "2026-12-10 09:00" not in log
+    assert "[… coupé" in log
+
+
+async def test_verify_warns_that_cut_results_prove_no_absence(fake, user):
+    from ely.agent import loop
+
+    fake.script = lambda model, system, messages, tools: '{"done": true, "missing": ""}'
+    await loop.verify("Quand était mon dernier rendez-vous ?", _agenda(12), "Le 10 décembre 2026.", user["id"])
+    prompt = fake.calls[-1]["messages"][-1]["content"]
+    assert "[… coupé" in prompt and "ne prouve pas que la réponse est fausse" in prompt
+
+
 async def test_action_log_preserves_early_gmail_search_evidence_after_long_run(fake, user):
     """Run 486 : la première recherche spam était perdue après 88 captures du navigateur."""
     from ely.agent import loop
