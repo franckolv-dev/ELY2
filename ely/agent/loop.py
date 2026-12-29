@@ -145,9 +145,16 @@ def uncertain_calls(history: list[dict]) -> set[str]:
     return out
 
 
+def _excerpt(text: str, limit: int) -> str:
+    """Début d'un résultat, coupure signalée : sans elle, le contrôleur prenait l'absence d'une information pour une erreur."""
+    return text if len(text) <= limit else f"{text[:limit]} [… coupé, {len(text) - limit} car. non montrés]"
+
+
 def action_log(history: list[dict], limit_chars: int = 12000) -> str:
     """Journal pour le contrôleur. L'en-tête externe est retiré pour que le corps d'un e-mail ou d'une page reste
     visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 », trois refus en boucle).
+    Les autres lectures (agenda, souvenirs…) ont droit au même extrait que les pages : la réponse s'appuie dessus
+    (tâche 584 : agenda coupé à 350 car. juste avant le rendez-vous annoncé, bonne réponse refusée).
     Tâche longue : les lectures de contenu tiers sont abrégées (les 8 dernières gardent 350 car. utiles) pour
     préserver le début du journal (bilan notify, mises à la corbeille)."""
     lines: list[tuple[str, str, str]] = []  # (complet, condensé récent, abrégé ancien)
@@ -164,14 +171,14 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                     clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
                     # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
                     # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
-                    excerpt = (clean[:2400] if tc['name'] == 'browser' and
-                               tc.get('arguments', {}).get('action') == 'eval' else clean[:1000])
+                    excerpt = _excerpt(clean, 2400 if tc['name'] == 'browser' and
+                                       tc.get('arguments', {}).get('action') == 'eval' else 1000)
                     full = f"- {tc['name']}({args[:200]}) → {status} : {excerpt}"
-                    medium = f"- {tc['name']}({args[:200]}) → {status} : {clean[:350]}"
+                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(clean, 350)}"
                     short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
                 else:
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {content[:350]}"
-                    medium = full
+                    full = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 1000 if t and not t.effects else 350)}"
+                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 350)}"
                     short = ""
                 lines.append((full, medium, short))
         elif m["role"] == "user" and m.get("kind") == "control":
@@ -492,6 +499,8 @@ Règles :
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
   une période a déjà été traité lors d'une tâche précédente : ne demande pas de le revérifier si la demande ne l'exige pas
   ou l'interdit.
+- Un résultat marqué « [… coupé » n'est montré qu'en partie, alors que l'agent l'a lu en entier : ne pas y trouver
+  une information ne prouve pas que la réponse est fausse. Ne refuse pas pour ce seul motif.
 - Seule la DEMANDE fixe ce qui est attendu : un sujet présent uniquement dans les souvenirs, ou une action que l'agent
   propose en option dans sa réponse, n'est pas un manque.
 {hypothetical_rule}{schedule_rule}

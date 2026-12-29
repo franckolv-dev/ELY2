@@ -12,6 +12,11 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Contrôleur d'objectif
+- **Fin des bonnes réponses refusées à cause d'un résultat coupé.** Le contrôleur ne voyait que 350 caractères de l'agenda
+  ou des souvenirs et déclarait inventé un rendez-vous situé plus loin, d'où une relance et une escalade inutiles. Il en
+  voit 1 000, comme pour les pages, et toute coupure lui est signalée.
+
 ### Qwen 4 en local et lecture des sites
 - **llama.cpp devient un fournisseur local** (`LLAMACPP_BASE_URL`, lancement par `scripts/qwen4.sh`) : Qwen4-35B-A3B tient
   sur un Mac de 32 Go, sa table n-gram restant sur le SSD. Ely lit le contexte réellement chargé et reconnaît son
