@@ -1279,6 +1279,34 @@ def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
     assert "'url': 'https://mail.google.com" not in loop.action_log(history)
 
 
+async def test_progress_of_a_local_model_reaches_the_page_even_during_the_check(fake, user, monkeypatch):
+    """L'avancement s'affiche pendant la réponse et pendant le contrôle ; le texte du contrôleur, lui, ne sort jamais."""
+    chat = fake.chat
+
+    async def slow(model, system, messages, tools=None, on_delta=None, *rest):
+        if on_delta:
+            await on_delta("progress", {"phase": "read", "percent": 50, "tokens": 9000})
+        return await chat(model, system, messages, tools, on_delta, *rest)
+
+    monkeypatch.setattr(fake, "chat", slow)
+    fake.script = script(lambda messages, tools: "Le marché ouvre à 8 h le samedi.")
+    q = runner.subscribe(user["id"])
+    conv = new_conversation(user)
+    try:
+        await runner.submit(user, conv, "À quelle heure ouvre le marché de Poitiers le samedi ?")
+        await wait_idle(conv)
+    finally:
+        runner.unsubscribe(user["id"], q)
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    kinds = [e["type"] if e["type"] != "status" else e.get("detail") for e in events]
+    check = kinds.index("Vérification de l'objectif…")
+    assert "progress" in kinds[:check] and "progress" in kinds[check:]
+    assert "delta" not in kinds[check:]
+    assert next(e for e in events if e["type"] == "progress")["percent"] == 50
+
+
 def _agenda(count):
     """Résultat de calendar_list tel que rendu à l'agent : le dernier événement est le plus récent."""
     lines = [f"[evenement{i:02d}abcdefghijklmnop] 2026-{i + 1:02d}-10 09:00 → 09:30 : Consultation Dr Martin · 12 rue des Lilas, Poitiers"

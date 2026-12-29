@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
 
 DeltaCallback = Optional[Callable[[str, str], Awaitable[None]]]  # (kind: "text"|"thinking", texte)
+# llama.cpp seulement : (kind: "progress", dict), voir openai_compat.progress_of
 
 
 @dataclass

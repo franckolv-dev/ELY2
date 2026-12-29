@@ -368,3 +368,35 @@ async def test_a_memory_removed_by_the_clean_up_comes_back_from_the_bin(ely_url,
         await page.locator(".block", has_text="Souvenirs").locator(".list-item", has_text="Franck commande des frites").wait_for()
         await browser.close()
     assert "Franck commande des frites le mardi soir." in {m["content"] for m in store.list_memories(user["id"])}
+
+
+async def test_the_progress_of_a_local_model_is_shown_and_cleared(ely_url, user, fake):
+    """Qwen lit la demande (en %), puis écrit (tokens et vitesse) ; la ligne disparaît avec la fin de la tâche."""
+    from playwright.async_api import async_playwright
+
+    from ely.agent.runner import runner
+    from ely.db import db
+
+    conv = db.insert("conversations", user_id=user["id"], title="Essai", created_at=1, updated_at=1)
+
+    def send(type_, **data):
+        runner.publish(user["id"], {"type": type_, "conversation_id": conv, "run_id": 1, **data})
+
+    line = "document.querySelector('.progress')?.textContent.replace(/\\s/g, ' ')"
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR")
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.click("text=Essai")
+        await until(page, "!!document.querySelector('.composer textarea')")
+        send("status", status="running")
+        send("progress", phase="read", percent=45, tokens=8953)
+        await until(page, f"{line} === 'Lecture : 45 % de 8 953 tokens'")
+        assert "Ely réfléchit" in await page.inner_text(".working")
+        send("progress", phase="write", tokens=320, speed=41)
+        await until(page, f"{line} === 'Écriture : 320 tokens, 41/s'")
+        send("run_end", status="done")
+        await until(page, "!document.querySelector('.progress')")
+        await browser.close()

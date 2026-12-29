@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 import uuid
 
 import httpx
@@ -58,6 +59,17 @@ class ThinkFilter:
     def flush(self) -> list[tuple[str, str]]:
         rest, self.buf = self.buf, ""
         return [("thinking" if self.inside else "text", rest)] if rest else []
+
+
+def progress_of(chunk: dict) -> dict | None:
+    """Avancement donné par llama.cpp : part de la demande déjà lue (hors cache), puis tokens écrits et vitesse."""
+    if p := chunk.get("prompt_progress"):
+        todo = p["total"] - p["cache"]
+        return {"phase": "read", "percent": round(100 * (p["processed"] - p["cache"]) / todo), "tokens": todo} if todo > 0 else None
+    t = chunk.get("timings") or {}
+    if t.get("predicted_n") and t.get("predicted_per_second"):
+        return {"phase": "write", "tokens": t["predicted_n"], "speed": round(t["predicted_per_second"])}
+    return None
 
 
 class OpenAICompatProvider:
@@ -209,6 +221,10 @@ class OpenAICompatProvider:
         if (self.name == "openai" and re.match(r"(gpt-5|o\d)", model)) or (self.name == "gemini" and re.search(r"gemini-(2\.5|[3-9])", model)):
             body["reasoning_effort"] = effort if effort in ("low", "medium", "high") else "medium"
 
+        if self.name == "llamacpp":
+            body |= {"return_progress": True, "timings_per_token": True}
+
+        shown = 0.0  # dernier avancement d'écriture transmis : deux par seconde suffisent
         text_parts: list[str] = []
         calls: dict[int, dict] = {}
         finish = ""
@@ -245,6 +261,10 @@ class OpenAICompatProvider:
                             raise LLMError(detail, retryable=True)
                         if (u := chunk.get("usage")) and (u.get("prompt_tokens") or u.get("completion_tokens")):
                             usage = u
+                        if on_delta and self.name == "llamacpp" and (p := progress_of(chunk)) \
+                                and (p["phase"] == "read" or time.monotonic() - shown >= 0.5):
+                            shown = time.monotonic() if p["phase"] == "write" else 0.0
+                            await on_delta("progress", p)
                         for choice in chunk.get("choices") or []:
                             delta = choice.get("delta") or {}
                             reasoning = delta.get("reasoning_content") or delta.get("reasoning")

@@ -346,6 +346,7 @@ label.field { display: grid; gap: 7px; font-size: 13px; font-weight: 500; color:
 .working .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: pulse 1.2s infinite; flex: none; }
 .working .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working .link-btn { margin-left: auto; }
+.progress { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------ saisie */
 .composer-wrap { padding: 0 24px calc(14px + env(safe-area-inset-bottom)); flex: none; }

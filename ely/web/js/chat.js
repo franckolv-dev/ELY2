@@ -1,7 +1,7 @@
 // Vue conversation : fil, actions, question de l'agent, saisie, navigateur en direct.
 import { html, useEffect, useRef, useState, useMemo } from "/static/vendor/preact-htm.js";
 import { get, post, upload } from "/static/js/api.js";
-import { t, tn } from "/static/js/i18n.js";
+import { locale, t, tn } from "/static/js/i18n.js";
 import { FileTag, Icon, Logo, clock, md, isImage, isMobile, toast } from "/static/js/util.js";
 import { listen, voiceSupported, stopSpeaking } from "/static/js/voice.js";
 
@@ -145,6 +145,12 @@ function Elapsed({ since }) {
   return html`<span>${s < 60 ? t("thread.sec", { s }) : s % 60 ? t("thread.minSec", { m, s: s % 60 }) : t("thread.min", { m })}</span>`;
 }
 
+// Avancement d'un modèle local (llama.cpp) : demande lue en %, puis tokens écrits
+const progressText = (p) => {
+  const n = p.tokens.toLocaleString(locale());
+  return p.phase === "read" ? t("thread.reading", { p: p.percent, n }) : t("thread.writing", { n, v: p.speed });
+};
+
 const Meta = ({ ts }) => html`<div class="turn-meta"><${Logo} size=${14} word=${false} /><b>Ely</b><span>·</span><span>${clock(ts)}</span></div>`;
 
 export function Thread({ messages, live, onSend, onImage, onCancel }) {
@@ -174,10 +180,11 @@ export function Thread({ messages, live, onSend, onImage, onCancel }) {
       </div>` : null,
     running && !live.ask && !live.partial ? html`<div class="working" key="wk">
         <span class="pulse"></span>
-        <span class="what">${live.detail || (live.activity ? t("thread.working", { a: live.activity }) : t("thread.thinking"))}</span>
+        <span class="what">${live.detail || (live.activity && !live.progress ? t("thread.working", { a: live.activity }) : t("thread.thinking"))}</span>
         <${Elapsed} since=${sinceRef.current} />
         <button class="link-btn" onClick=${onCancel}>${t("thread.stop")}</button>
       </div>` : null,
+    running && !live.ask && live.progress ? html`<div class="progress" key="pr">${progressText(live.progress)}</div>` : null,
     live?.notice ? html`<${Trace} key="no" tag=${t("thread.model")}>${live.notice}<//>` : null,
   ].filter(Boolean);
   const lastBlock = blocks[blocks.length - 1];
