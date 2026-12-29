@@ -1338,6 +1338,38 @@ async def test_verify_receives_known_memories_from_dynamic_prompt(fake, user):
     assert verify_prompts and "1a18d3341ab55de8" in verify_prompts[0] and "SOUVENIRS CONNUS DE L'AGENT" in verify_prompts[0]
 
 
+async def test_memories_are_not_mistaken_for_requests_by_the_verifier(fake, user):
+    """Tâche 571 : « si je te confie la gestion d'une entreprise, penses-tu pouvoir y arriver ? » refusé quatre fois, le
+    contrôleur réclamant la veille IA et la cohérence FB+/BAT+ lues dans les souvenirs. Un vrai manque reste un refus."""
+    from ely.agent import loop
+
+    prompts = []
+    verdict = {"done": True, "missing": ""}
+
+    def fn(model, system, messages, tools):
+        prompts.append(last_user_text(messages))
+        return json.dumps(verdict, ensure_ascii=False)
+
+    fake.script = fn
+    memories = "- Vérifier la cohérence FB+ dans BAT+"
+    question = ("Ok. J'ai une question. Si je te confie la gestion d'une entreprise, incluant marketing, support, "
+                "comptabilité, etc... Penses tu pouvoir y arriver ?")
+    await loop.verify(question, [], "Oui, en partie.", user["id"], memories=memories)
+    assert "cohérence FB+" not in prompts[-1] and "question hypothétique" in prompts[-1]
+
+    # demande ordinaire, routine, ou ajout d'une action après la question : souvenirs transmis, comme contexte seulement
+    for objective in ("Peux-tu envoyer la facture à Paul ?", "[Tâche planifiée #5] Si je te confie ce tri, peux-tu le faire ?",
+                      question + "\nEnvoie aussi la facture à Paul."):
+        await loop.verify(objective, [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "email_search", "arguments": {}}]},
+                                      {"role": "tool", "tool_call_id": "c1", "name": "email_search", "content": "1 e-mail"}],
+                          "Voici.", user["id"], memories=memories)
+        assert "cohérence FB+" in prompts[-1] and "PAS des demandes" in prompts[-1], objective
+        assert "question hypothétique" not in prompts[-1], objective
+
+    verdict.update(done=False, missing="La comptabilité n'est pas abordée dans la réponse.")
+    assert await loop.verify(question, [], "Oui.", user["id"], memories=memories) == (False, verdict["missing"])
+
+
 async def test_verify_prompt_forbids_schedule_demand_on_scheduled_runs(fake, user):
     """Tâches 439 & 440 : une exécution [Tâche planifiée #N] ne doit jamais exiger un appel schedule ; sur un blocage
     d'authentification tiers, le contrôleur ne doit pas relancer pour exiger ask_user."""

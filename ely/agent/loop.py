@@ -226,6 +226,14 @@ def memories_section(dynamic_prompt: str) -> str:
     return dynamic_prompt.split(marker, 1)[1].split("\n\n# ", 1)[0].strip()[:2500]
 
 
+# Question hypothétique sur les capacités d'Ely (« si je te confie la gestion d'une entreprise… penses-tu pouvoir y
+# arriver ? ») : qwen3.5-9b prenait les souvenirs (veille IA, cohérence FB+/BAT+) et les offres de la réponse pour des
+# demandes, quatre refus et des e-mails lus pour rien (tâche 571). Les souvenirs n'y servent pas au contrôleur.
+HYPOTHETICAL = re.compile(r"\bsi (?:je|on|nous) (?:te|vous) (?:confi|donn|laiss|demand)\w*\b[^?]*"
+                          r"\b(?:penses?|pensez|crois|croyez|serais|seriez|saurais|sauriez|pourrais|pourriez|peux|pouvez|es|[êe]tes)"
+                          r"[ -](?:tu|vous)\b[^?]*\?\s*$", re.I)
+
+
 # Valeurs laissées en blanc dans une réponse (« [Lien de la fiche produit] », « [Nom du vendeur] ») : rien n'a été constaté
 PLACEHOLDER = re.compile(r"\[(?:lien|url|nom|ins[ée]rer|[àa] compl[ée]ter|placeholder)\b[^\]\n]{0,80}\](?!\()", re.I)
 # Tâche planifiée qui demande une notification (outil notify, « via Telegram »)
@@ -432,9 +440,14 @@ async def verify(objective: str, history: list[dict], answer: str, user_id: int,
     if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
         return False, gap
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
-    mem_block = (f"\nSOUVENIRS CONNUS DE L'AGENT (déjà vérifiés lors de tâches précédentes) :\n{memories[:2500]}\n"
-                 if memories else "")
     scheduled = objective.startswith("[Tâche planifiée")
+    hypothetical = not scheduled and bool(HYPOTHETICAL.search(objective))
+    mem_block = (f"\nSOUVENIRS CONNUS DE L'AGENT (déjà vérifiés lors de tâches précédentes ; contexte, PAS des demandes) :\n"
+                 f"{memories[:2500]}\n" if memories and not hypothetical else "")
+    hypothetical_rule = (
+        "- La DEMANDE contient une question hypothétique sur les capacités de l'agent (« si je te confie… ») : pour cette\n"
+        "  question, une réponse argumentée suffit ; n'exige ni démonstration, ni accès aux comptes, ni début d'exécution.\n"
+        if hypothetical else "")
     schedule_rule = (
         "- Cette demande est l'EXÉCUTION ponctuelle d'une tâche déjà planifiée ([Tâche planifiée …]) : ne JAMAIS exiger "
         "d'appeler l'outil schedule (ni pour la créer, la vérifier ou la mettre à jour) ; juge uniquement l'exécution demandée."
@@ -479,7 +492,9 @@ Règles :
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
   une période a déjà été traité lors d'une tâche précédente : ne demande pas de le revérifier si la demande ne l'exige pas
   ou l'interdit.
-{schedule_rule}
+- Seule la DEMANDE fixe ce qui est attendu : un sujet présent uniquement dans les souvenirs, ou une action que l'agent
+  propose en option dans sa réponse, n'est pas un manque.
+{hypothetical_rule}{schedule_rule}
 Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)"}}"""
     deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
     relay = None
