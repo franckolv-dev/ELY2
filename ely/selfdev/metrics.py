@@ -102,7 +102,7 @@ def _when(ts: float) -> str:
 
 def journal_list(query: str = "", days: float = 30, limit: int = 30) -> str:
     """Tâches récentes, les plus récentes d'abord ; `query` : mots cherchés dans le titre, la demande et le déroulé."""
-    rows = db.all("SELECT r.id, r.status, r.objective, r.steps, r.state, r.error, r.created_at, c.title, u.name "
+    rows = db.all("SELECT r.id, r.user_id, r.status, r.objective, r.steps, r.state, r.error, r.created_at, c.title, u.name "
                   "FROM runs r JOIN conversations c ON c.id = r.conversation_id LEFT JOIN users u ON u.id = r.user_id "
                   "WHERE r.created_at > ? ORDER BY r.id DESC LIMIT 2000", (time.time() - days * 86400,))
     words = [w for w in _fold(query).split() if len(w) > 2]
@@ -117,9 +117,10 @@ def journal_list(query: str = "", days: float = 30, limit: int = 30) -> str:
                     continue
         errors = db.val("SELECT COUNT(*) FROM tool_log WHERE run_id = ? AND ok = 0", (r["id"],)) or 0
         rejections = json.loads(r["state"] or "{}").get("rejections", 0)
-        out.append(f"- run {r['id']} · {_when(r['created_at'])} · {r['name'] or '?'} · « {r['title']} » · {r['status']} "
+        hidden = passwords(r["user_id"])  # masquer avant de couper : un mot de passe tronqué ne serait plus reconnu
+        out.append(f"- run {r['id']} · {_when(r['created_at'])} · {r['name'] or '?'} · « {hide(r['title'] or '', hidden)} » · {r['status']} "
                    f"({r['steps'] or 0} étapes, {errors} erreur(s) d'outil, {rejections} refus du contrôleur)"
-                   f"{' · ' + r['error'][:120] if r['error'] else ''}\n  {' '.join(r['objective'].split())[:200]}")
+                   f"{' · ' + hide(r['error'], hidden)[:120] if r['error'] else ''}\n  {' '.join(hide(r['objective'], hidden).split())[:200]}")
         if len(out) >= limit:
             break
     head = f"# Tâches des {days:g} derniers jours" + (f" contenant « {query} »" if words else "")
@@ -160,10 +161,11 @@ def journal_read(run_id: int, offset: int = 0, budget: int = 15000) -> str:
             mark = "✗ ÉCHEC" if m.get("is_error") else "✓"
             extra = " [capture d'écran jointe]" if m.get("images") else ""
             entries.append(f"{at}   {mark} {m.get('name')} : {body[:3000 if m.get('is_error') else 1500]}{extra}")
-    head = (f"# Tâche {run_id} · « {r['title']} » · {r['name'] or '?'} · {_when(r['created_at'])} → {_when(r['updated_at'])}\n"
+    head = (f"# Tâche {run_id} · « {hide(r['title'] or '', hidden)} » · {r['name'] or '?'} · {_when(r['created_at'])} → {_when(r['updated_at'])}\n"
             f"Statut : {r['status']} · {r['steps'] or 0} étapes · refus du contrôleur : {state.get('rejections', 0)} · "
-            f"escalade : {'oui' if state.get('escalated') else 'non'}" + (f"\nErreur finale : {r['error']}" if r["error"] else "")
-            + f"\nDemande : {r['objective'][:3000]}\n\n## Déroulé ({len(entries)} entrées)")
+            f"escalade : {'oui' if state.get('escalated') else 'non'}"
+            + (f"\nErreur finale : {hide(r['error'], hidden)}" if r["error"] else "")
+            + f"\nDemande : {hide(r['objective'] or '', hidden)[:3000]}\n\n## Déroulé ({len(entries)} entrées)")
     lines, size = [], 0
     for i in range(max(0, offset), len(entries)):
         line = f"[{i}] {entries[i]}"

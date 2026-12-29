@@ -330,7 +330,7 @@ class Registry:
                         too_long = too_long or ref
                         break
                     transient = transient or e.retryable
-                    if e.kind == "timeout":  # le même modèle ferait sans doute pareil : on passe au suivant
+                    if e.kind in ("timeout", "quota"):  # le même modèle ferait sans doute pareil : on passe au suivant
                         self.stalled[ref] = time.time() + STALL_PENALTY
                         break
                     if e.retryable and attempt < 2:
