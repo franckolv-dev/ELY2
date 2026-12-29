@@ -163,6 +163,14 @@ Sur un M1 Max 32 Go, ce qui marche bien :
 ⚠️ **Réglez la longueur de contexte du modèle à 32 768 tokens au moins** dans LM Studio : la valeur par défaut, souvent
 4 096, est trop courte pour un agent. Ely le signale dans Réglages → Modèles si c'est le cas.
 
+### Qwen 4 avec llama.cpp
+
+Qwen4-35B-A3B ne tient sur un Mac de 32 Go que si sa table n-gram (11,5 Go) reste sur le SSD, ce que fait llama.cpp et
+pas LM Studio. `brew install llama.cpp`, téléchargez le GGUF `UD-IQ4_XS` dans `~/llm-models`, lancez `scripts/qwen4.sh`,
+puis ajoutez `LLAMACPP_BASE_URL=http://127.0.0.1:8091/v1` au `.env`. Il lui faut environ 21 Go de mémoire libre : ne
+confiez aucun autre rôle à un gros modèle de LM Studio. Il donne le meilleur avec un modèle cloud comme contrôleur (rôle
+« fast ») et en escalade.
+
 Pour le travail d'agent lui-même (plusieurs outils, longues démarches), un modèle cloud reste nettement plus fiable :
 par défaut Ely prend **Claude Opus 5** si une clé Anthropic est présente, sinon le meilleur disponible parmi vos clés.
 
@@ -314,7 +322,7 @@ Avec une clé d'API, Claude est facturé au token : Ely ne le choisit jamais d'e
 
 - **Fournisseurs** : Anthropic (API native : cache de prompt, réflexion adaptative, repli serveur en cas de refus),
   et tous les services compatibles OpenAI : OpenAI, Gemini, Mistral, DeepSeek, OpenRouter, Groq, xAI, Moonshot, Qwen,
-  Zhipu, Cerebras, Together, LM Studio, Ollama, ou toute adresse personnalisée.
+  Zhipu, Cerebras, Together, LM Studio, llama.cpp, Ollama, ou toute adresse personnalisée.
 - **Abonnement ChatGPT** : GPT avec votre forfait, sans payer au token. Sur le Mac : `codex login` (CLI Codex
   d'OpenAI), puis Réglages → Modèles → « Importer ». Mécanisme non officiel, soumis aux limites du forfait.
 - **Gemini** : par la clé d'API (`GEMINI_API_KEY`). L'abonnement Google AI Pro ne s'utilise plus hors des
@@ -388,7 +396,7 @@ extension/    « Ely pour Chrome » (MV3, sans compilation)
 voice/xtts/   service vocal local : XTTS-v2 et voix clonée, sur le Mac (port 8020)
 tests/        boucle, outils, navigateur réel, extension Chrome réelle, adaptateurs (faux serveurs OpenAI/Anthropic),
               API, MCP, auto-modification, sécurité, stabilité (près de 200 tests de comportement)
-scripts/      mock_llm.py (faux modèle pour essayer sans tokens), e2e_ui.py (parcours complet de l'interface)
+scripts/      qwen4.sh (lance Qwen 4 avec llama.cpp), mock_llm.py (faux modèle pour essayer sans tokens), e2e_ui.py (parcours complet de l'interface)
 ```
 
 Données : `data/` (base `ely.db`, fichiers, profils de navigateur, plugins, `secret.key`). Sauvegarder ce dossier suffit.

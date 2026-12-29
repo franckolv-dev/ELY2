@@ -1,6 +1,6 @@
 """Adaptateur pour toutes les API compatibles OpenAI.
 
-Couvre LM Studio, Ollama, OpenAI, Gemini, Mistral, DeepSeek, OpenRouter, Groq,
+Couvre LM Studio, Ollama, llama.cpp, OpenAI, Gemini, Mistral, DeepSeek, OpenRouter, Groq,
 xAI, Moonshot, Qwen, Zhipu, Cerebras, Together et tout point d'accès personnalisé.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from .base import DeltaCallback, LLMError, LLMResponse, ModelInfo, ToolCall, par
 
 VISION_HINTS = re.compile(r"(gpt-4o|gpt-4\.1|gpt-5|o3|o4|gemini|claude|vision|vl\b|-vl-|pixtral|llava|gemma-3|gemma-4|qwen2\.5-vl|qwen3-vl|grok-4|mistral-medium|mistral-small|kimi-k2|glm-4\.\dv|llama-4)", re.I)
 NO_STREAM_OPTIONS = {"mistral", "zhipu", "moonshot"}
-CONTEXT_ERRORS = ("context length", "context_length", "maximum context", "too many tokens", "too long")
+CONTEXT_ERRORS = ("context length", "context_length", "context size", "maximum context", "too many tokens", "too long")
 QUOTA_ERRORS = ("spending cap", "insufficient_quota", "exceeded your current quota")
 
 
@@ -113,7 +113,8 @@ class OpenAICompatProvider:
                 if not mid:
                     continue
                 kind = "embeddings" if "embed" in mid.lower() else "llm"
-                ctx = int(m.get("context_length") or m.get("context_window") or m.get("max_context_length") or 128_000)
+                ctx = int(m.get("context_length") or m.get("context_window") or m.get("max_context_length")
+                          or (m.get("meta") or {}).get("n_ctx") or 128_000)  # meta.n_ctx : llama.cpp
                 out.append(ModelInfo(id=mid, provider=self.name, kind=kind, vision=bool(VISION_HINTS.search(mid)),
                                      context=ctx))
             self.models = out
@@ -123,7 +124,7 @@ class OpenAICompatProvider:
         for m in self.models:
             if m.id == model:
                 return m
-        ctx = 32_000 if self.name in ("lmstudio", "ollama") else 128_000
+        ctx = 32_000 if self.name in ("lmstudio", "ollama", "llamacpp") else 128_000
         return ModelInfo(id=model, provider=self.name, vision=bool(VISION_HINTS.search(model)), context=ctx)
 
     # ------------------------------------------------------------------ conversion

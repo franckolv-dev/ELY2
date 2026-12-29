@@ -12,6 +12,13 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Qwen 4 en local et lecture des sites
+- **llama.cpp devient un fournisseur local** (`LLAMACPP_BASE_URL`, lancement par `scripts/qwen4.sh`) : Qwen4-35B-A3B tient
+  sur un Mac de 32 Go, sa table n-gram restant sur le SSD. Ely lit le contexte réellement chargé et reconnaît son
+  message de contexte dépassé, pour condenser l'historique. Les routines partent toujours sur le modèle d'escalade.
+- **Sitemaps lus correctement.** `web_fetch` collait la date de modification à l'adresse, et les modèles annonçaient un
+  sitemap cassé. Il signale aussi les données structurées d'une page (JSON-LD), jusque-là invisibles.
+
 ### Contrôle des actions par le serveur (décision du 29/11/2026)
 - **Les mots de la personne autorisent, pas le modèle.** Avant chaque outil qui agit (e-mail, publication, agenda,
   coffre, tâche planifiée, terminal, clic qui soumet, outil MCP…), un juge distinct (le modèle d'escalade, sinon le

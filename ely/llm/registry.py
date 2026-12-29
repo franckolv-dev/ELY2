@@ -43,7 +43,7 @@ STALL_PENALTY = 10 * 60
 # (gemma-4-12b a réfléchi 16 000 tokens sur une question fiscale, plus de 20 minutes, pour une réponse vide)
 THINK_DEADLINE = 5 * 60
 # Fournisseur local injoignable (LM Studio lancé après Ely, redémarré…) : revérifié au plus une fois par minute
-LOCAL = ("lmstudio", "ollama")
+LOCAL = ("lmstudio", "llamacpp", "ollama")
 RECHECK = 60
 
 # Préférences de choix automatique (motifs appliqués aux modèles découverts)
@@ -59,7 +59,7 @@ PREFS: dict[str, list[tuple[str, list[str]]]] = {
         ("xai", [r"^grok-4"]), ("moonshot", [r"kimi-k\d"]), ("qwen", [r"qwen3?-max"]), ("zhipu", [r"glm-4\.\d"]),
         ("groq", [r"kimi|gpt-oss-120b|llama-4"]), ("cerebras", [r".*"]), ("together", [r".*"]), ("custom", [r".*"]),
         ("lmstudio", [r"gemma-4-26b", r"qwen3\.5", r"qwen3-30b", r"gpt-oss", r"gemma-4-12b", r"ministral-3-14b"]),
-        ("ollama", [r".*"]),
+        ("llamacpp", [r".*"]), ("ollama", [r".*"]),
     ],
     "fast": [
         ("anthropic", [r"^claude-haiku-4-5$"]),
@@ -72,7 +72,7 @@ PREFS: dict[str, list[tuple[str, list[str]]]] = {
     ],
     "local": [
         ("lmstudio", [r"gemma-4-26b", r"qwen3\.5", r"gemma-4-12b", r"qwen3", r"gpt-oss", r"gemma-4-e4b", r"ministral"]),
-        ("ollama", [r".*"]),
+        ("llamacpp", [r".*"]), ("ollama", [r".*"]),
     ],
     "embed": [  # Qwen3-Embedding d'abord : multilingue, la mémoire d'Ely est en français (nomic v1.5 vise l'anglais)
         ("lmstudio", [r"qwen3-embedding", r"nomic-embed", r"embed"]),
@@ -91,7 +91,7 @@ STATIC_FALLBACK = {
     "openrouter": ["anthropic/claude-opus-5"],
 }
 # Sans coût au token : un repli automatique peut y aller même si personne ne les a choisis
-FREE_PROVIDERS = ("chatgpt", "lmstudio", "ollama")
+FREE_PROVIDERS = ("chatgpt", "lmstudio", "llamacpp", "ollama")
 # Prix indicatifs ($ / million de tokens entrée, sortie, relecture du cache) pour le tableau de bord ;
 # le préfixe le plus précis d'abord (claude-fable-5-1 avant claude-fable-5)
 PRICES = {
@@ -144,6 +144,8 @@ class Registry:
             p[name] = OpenAICompatProvider(name, url, key)
         if settings.lmstudio_url:
             p["lmstudio"] = OpenAICompatProvider("lmstudio", settings.lmstudio_url, "lm-studio", timeout=900)
+        if settings.llamacpp_url:
+            p["llamacpp"] = OpenAICompatProvider("llamacpp", settings.llamacpp_url, timeout=900)
         if settings.ollama_url:
             p["ollama"] = OpenAICompatProvider("ollama", settings.ollama_url, "ollama", timeout=900)
         self.providers = p

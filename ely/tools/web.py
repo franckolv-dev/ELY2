@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import os
 import re
@@ -19,6 +20,7 @@ log = logging.getLogger("ely.web")
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/140.0.0.0 Safari/537.36")
 _cooldown: dict[str, float] = {}  # fournisseur -> timestamp de fin de pause (quota épuisé)
+STRUCTURED_MAX = 2000  # données structurées ajoutées au texte d'une page (coût en tokens à chaque lecture)
 BOT_BLOCKED = {403, 429, 503}  # réponses typiques d'une protection anti-robot (Darty, Fnac, Cloudflare…)
 
 
@@ -186,6 +188,50 @@ def _extract(html: str, url: str) -> str:
     return text
 
 
+def _sitemap(content: bytes) -> str:
+    """Une adresse par ligne, sa date à part : aplati en texte, un sitemap collait l'une à l'autre (« /livre/2026-12-18 »).
+    Vide si ce n'est pas un sitemap."""
+    if not re.search(rb"<(\w+:)?(urlset|sitemapindex)\b", content[:5000]):
+        return ""
+    from lxml import etree
+
+    root = etree.fromstring(content, etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
+    entries = []
+    for entry in root if root is not None else ():
+        loc, date_ = (entry.findtext(f"{{*}}{tag}", "").strip() for tag in ("loc", "lastmod"))
+        if loc:
+            entries.append(f"- {loc}" + (f" (modifié : {date_})" if date_ else ""))
+    return f"Sitemap, {len(entries)} adresses :\n" + "\n".join(entries)
+
+
+def _structured_data(html: str, max_chars: int) -> str:
+    """Balisage schema.org (JSON-LD), absent du texte de la page : ses types, puis son contenu abrégé."""
+    from bs4 import BeautifulSoup
+
+    if "ld+json" not in html:
+        return ""
+    blocks = []
+    for script in BeautifulSoup(html, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            blocks.append(json.loads(script.string or "", strict=False))
+        except ValueError:
+            continue
+    types: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            t = node.get("@type")
+            types.extend(x for x in (t if isinstance(t, list) else [t]) if isinstance(x, str) and x not in types)
+        for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+            walk(child)
+
+    walk(blocks)
+    if not types:
+        return ""
+    raw = json.dumps(blocks, ensure_ascii=False, separators=(",", ":"))
+    return (f"\n\nDonnées structurées de la page (schema.org, JSON-LD) : {', '.join(types)}\n{raw}")[:max_chars]
+
+
 async def fetch_text(url: str, max_chars: int = 20000, is_admin: bool = False) -> tuple[str, str]:
     """Renvoie (titre, texte) d'une URL ; bascule sur le navigateur si la page exige JavaScript. Chaque redirection
     est vérifiée comme l'adresse de départ : une page publique ne mène pas au réseau local."""
@@ -206,6 +252,8 @@ async def fetch_text(url: str, max_chars: int = 20000, is_admin: bool = False) -
         blocked = r.status_code in BOT_BLOCKED
         if not blocked:
             r.raise_for_status()
+            if sitemap := await asyncio.to_thread(_sitemap, r.content):
+                return url, sitemap[:max_chars]
         html = r.text
     title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
     title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else url
@@ -220,7 +268,11 @@ async def fetch_text(url: str, max_chars: int = 20000, is_admin: bool = False) -
             log.info("rendu navigateur impossible pour %s : %s", url, e)
     if blocked and len(text) < 300:
         raise Blocked(r.status_code)
-    return title, text[:max_chars]
+    try:
+        data = await asyncio.to_thread(_structured_data, html, min(STRUCTURED_MAX, max_chars // 4))
+    except RecursionError:  # imbrication absurde, écrite par la page
+        data = ""
+    return title, text[:max_chars - len(data)] + data
 
 
 @tool("web_fetch", "Lit le contenu d'une page web ou d'un PDF en ligne (texte principal, en markdown).",

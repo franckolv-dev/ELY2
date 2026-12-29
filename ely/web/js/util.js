@@ -171,5 +171,5 @@ export function applyTheme(v, save = true) {
 export const PROVIDERS = {
   chatgpt: "ChatGPT", anthropic: "Claude", openai: "OpenAI", gemini: "Gemini", mistral: "Mistral", deepseek: "DeepSeek",
   openrouter: "OpenRouter", groq: "Groq", xai: "Grok", moonshot: "Kimi", qwen: "Qwen", zhipu: "GLM", cerebras: "Cerebras",
-  together: "Together", lmstudio: "LM Studio", ollama: "Ollama", custom: "Perso",
+  together: "Together", lmstudio: "LM Studio", ollama: "Ollama", llamacpp: "llama.cpp", custom: "Perso",
 };
