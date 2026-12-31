@@ -104,6 +104,8 @@ Tâches :
    {PROFILE_SECTIONS} (omets les sections vides). Fusionne, corrige, reste concis (max 350 mots). Sinon null.
 2. "facts" : faits précis et durables utiles plus tard (ex. « Le médecin traitant de {user['name']} est le Dr X, à Lyon,
    réservable sur Doctolib »). Phrases autonomes. Pas d'infos éphémères ni de ce qui est déjà dans le profil. Liste vide sinon.
+   Rien sur le fonctionnement interne d'Ely : un jeton du coffre est remplacé par le navigateur, et « •••• » est un mot
+   de passe masqué exprès, pas un échec de saisie.
 3. "address" : "tu" si {user['name']} a demandé à être tutoyé(e) dans cet échange, "vous" s'il ou elle a demandé
    à être vouvoyé(e), sinon null.
 4. "skill" : {"si la tâche a demandé plusieurs étapes et a réussi, une procédure réutilisable (nom court, description d'une phrase " +
@@ -122,7 +124,9 @@ Réponds uniquement en JSON : {{"profile": ..., "facts": [...], "address": ..., 
     if isinstance(data.get("profile"), str) and len(data["profile"].strip()) > 20:
         store.set_profile(user["id"], data["profile"][:5000])
     for fact in (data.get("facts") or [])[:8]:
-        if isinstance(fact, str) and len(fact) > 10:
+        # Tâche 588 : le mot de passe masqué « •••• » a été pris pour un échec, et « le jeton du coffre ne marche pas »
+        # est devenu un souvenir, alors que la connexion avait réussi. Le jeton n'apprend rien sur la personne.
+        if isinstance(fact, str) and len(fact) > 10 and "[coffre:" not in fact.lower():
             await store.add_memory(user["id"], fact, "fait", source="auto")
     if data.get("address") in ("tu", "vous"):
         update_user_settings(user["id"], address=data["address"])

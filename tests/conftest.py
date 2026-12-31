@@ -9,7 +9,9 @@ from pathlib import Path
 _TMP = tempfile.mkdtemp(prefix="ely-tests-")
 os.environ["ELY_DATA_DIR"] = _TMP
 for k in list(os.environ):
-    if k.endswith("_API_KEY") or k in ("LMSTUDIO_BASE_URL", "TELEGRAM_BOT_TOKEN", "GOOGLE_CLIENT_ID", "CLAUDE_CODE_OAUTH_TOKEN"):
+    # Adresses des serveurs de modèles comprises : lancés par Ely, les tests héritent de son environnement, et le vrai
+    # llama.cpp du Mac répondait à « aucun modèle disponible »
+    if k.endswith(("_API_KEY", "_BASE_URL")) or k in ("TELEGRAM_BOT_TOKEN", "GOOGLE_CLIENT_ID", "CLAUDE_CODE_OAUTH_TOKEN"):
         os.environ.pop(k)
 os.environ["LMSTUDIO_BASE_URL"] = "http://127.0.0.1:9/v1"  # injoignable exprès
 os.environ["XTTS_URL"] = "http://127.0.0.1:9"  # idem : le vrai service vocal du Mac ne répond pas aux tests
