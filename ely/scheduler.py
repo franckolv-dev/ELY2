@@ -136,6 +136,7 @@ async def prune_improvement_branches() -> None:
     if db.get_setting("branches_pruned_day", "") == today:
         return
     db.set_setting("branches_pruned_day", today)
+    await asyncio.to_thread(prune_elided)
     from .selfdev.github import prune_merged_backups
 
     if gone := await prune_merged_backups():
@@ -167,6 +168,16 @@ async def daily_backup() -> None:
     from .backup import daily
 
     await daily()
+
+
+def prune_elided(days: int = 14) -> int:
+    """Résultats retirés du contexte et rangés pour relecture : inutiles une fois la tâche loin derrière."""
+    from .agent.loop import ELIDED
+
+    old = [p for p in (settings.data_dir / "users").glob(f"*/files/.sorties/{ELIDED}*.txt") if p.stat().st_mtime < time.time() - days * 86400]
+    for p in old:
+        p.unlink(missing_ok=True)
+    return len(old)
 
 
 def _without_image_data(m: dict) -> bool:

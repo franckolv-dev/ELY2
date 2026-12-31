@@ -24,6 +24,27 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   d'une réponse n'étant pas connue d'avance, l'écriture n'a pas de pourcentage.
 
 ### Contrôleur d'objectif
+- **« C'est fait » doit être prouvé.** Le contrôleur nomme désormais l'outil qui prouve chaque action annoncée, et le
+  serveur vérifie que cet outil a vraiment réussi, quel que soit le verdict. Sans modèle : une action annoncée alors
+  qu'aucun outil n'a agi relance la tâche une fois ; répétée, elle finit « non confirmée », jamais « terminée ».
+- **Fin de deux refus à tort.** Le contrôleur ne recevait que la dernière phrase d'Ely et la seule tâche en cours. Il voit
+  maintenant les messages déjà affichés pendant la tâche (sauf sur Telegram et dans les routines, où seule la dernière
+  réponse est envoyée) et ce qui a été dit et fait dans les échanges précédents.
+- **« Ok, envoie-le » est contrôlé.** Un message commençant par une politesse échappait à tout contrôle.
+- **Le contrôleur dit à qui revient ce qui manque** (agent, personne ou rien), au lieu de le laisser deviner dans sa phrase.
+  Les anciennes règles sur la phrase ne servent plus qu'avec un modèle qui ne donne pas ce champ.
+
+### Moins de demandes d'autorisation
+- **Trois questions sur vingt-quatre venaient d'une citation mal relue** (« Personne : 691665 ») : corrigé.
+- **Naviguer ne demande plus rien** quand cela sert la demande : ouvrir, revenir, sélectionner, se connecter à un site de la
+  tâche, même une seconde fois. Envoyer, payer, publier, réserver, créer ou supprimer reste contrôlé, chaque fois.
+- **Commandes qui ne font que regarder** (`which`, `ls`, `--version`…) : plus de question.
+- **Une routine ne reste plus figée** : sans réponse en 30 minutes, elle continue sans l'action et le signale.
+- Une case à cocher sans nom est décrite par sa ligne.
+
+### Contexte et confidentialité
+- **Un résultat retiré du contexte se relit** : Ely laisse le chemin du texte complet (gardé 14 jours).
+- **Alias pour les identifiants directs** envoyés aux modèles distants (`ELY_MASK_IDENTIFIERS=true`, éteint par défaut).
 - **Fin des bonnes réponses refusées à cause d'un résultat coupé.** Le contrôleur ne voyait que 350 caractères de l'agenda
   ou des souvenirs et déclarait inventé un rendez-vous situé plus loin, d'où une relance et une escalade inutiles. Il en
   voit 1 000, comme pour les pages, et toute coupure lui est signalée.

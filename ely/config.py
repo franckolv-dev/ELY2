@@ -100,6 +100,9 @@ class Settings:
     max_verify_retries: int = field(default_factory=lambda: _int("ELY_MAX_VERIFY_RETRIES", 6))
     context_soft_limit: int = field(default_factory=lambda: _int("ELY_CONTEXT_SOFT_LIMIT", 90_000))
 
+    # E-mails, téléphones, IBAN… remplacés par des alias dans ce qui part vers un modèle distant (ely/llm/mask.py)
+    mask_identifiers: bool = field(default_factory=lambda: _bool("ELY_MASK_IDENTIFIERS", False))
+
     # Recherche web
     searxng_url: str = field(default_factory=lambda: _env("SEARXNG_URL").rstrip("/"))
     tavily_api_key: str = field(default_factory=lambda: _env("TAVILY_API_KEY"))

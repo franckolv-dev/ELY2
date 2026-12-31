@@ -413,10 +413,17 @@ elle, les mots de passe et connexions enregistrés seraient à ressaisir.
 
 ## Ce qui a été volontairement retiré
 
-Anonymisation des données, validations humaines (HITL), couches RGPD et « souveraineté », superviseur multi-agents,
+Anonymisation automatique des données, validation de chaque action, couches RGPD et « souveraineté », superviseur multi-agents,
 200 outils redondants, routeurs de complexité, 9 conteneurs Docker, applications natives, avatar 3D.
 Les mesures de l'ancien projet l'ont montré : ces couches coûtaient plus qu'elles ne rapportaient. Il ne reste que ce
 qui fait avancer la tâche.
+
+Deux sont revenues, en plus léger. **Le contrôle des actions** : Ely demande avant d'envoyer, publier, payer ou supprimer
+ce que vous n'avez pas demandé. **Les identifiants directs**, éteint par défaut : avec `ELY_MASK_IDENTIFIERS=true`, adresses
+e-mail, téléphones, IBAN, numéros de carte et de sécurité sociale sont remplacés par des alias dans ce qui part vers un
+modèle distant, puis rétablis dans ses réponses et ses appels d'outils. Ce n'est pas une anonymisation : noms, contenus et
+images partent toujours. Seul un modèle local garde tout sur votre machine. Les missions confiées à Claude Code ne sont
+pas couvertes.
 
 ## Limites à connaître
 

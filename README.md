@@ -401,10 +401,16 @@ again.
 
 ## What was deliberately removed
 
-Data anonymisation, human-in-the-loop approvals (HITL), GDPR and "sovereignty" layers, multi-agent supervisor,
+Automatic data anonymisation, approval of every action, GDPR and "sovereignty" layers, multi-agent supervisor,
 200 redundant tools, complexity routers, 9 Docker containers, native apps, 3D avatar.
 Measurements on the previous project showed it: these layers cost more than they returned. Only what moves
 the task forward remains.
+
+Two of them came back in a lighter form. **Action control**: Ely asks before sending, publishing, paying or deleting
+anything you didn't ask for. **Direct identifiers**, off by default: with `ELY_MASK_IDENTIFIERS=true`, email addresses,
+phone numbers, IBANs, card and French social security numbers are replaced by aliases in what goes to a cloud model, and
+restored in its answers and tool calls. This is not anonymisation: names, message contents and images are still sent.
+Only a local model keeps everything on your machine. Sessions handed to Claude Code are not covered.
 
 ## Known limits
 

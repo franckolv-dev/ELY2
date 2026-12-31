@@ -21,6 +21,7 @@ import time
 from typing import Awaitable, Callable
 
 from .. import vault
+from . import mask
 from ..config import settings
 from ..db import db, now
 from . import claude_agent
@@ -323,12 +324,22 @@ class Registry:
                 try:
                     mt = max_tokens or (32000 if prov.kind == "anthropic" else 16000)
                     delta = think_limit(on_delta) if ref.split(":", 1)[0] in LOCAL and i + 1 < len(chain) else on_delta
+                    masked = bool(user_id) and mask.active(ref.split(":", 1)[0])
+                    sent = (mask.mask(system, user_id), mask.mask_messages(messages, user_id)) if masked else (system, messages)
+                    if masked and delta:
+                        delta = mask.Unmasker(delta, user_id)
                     try:
-                        resp = await asyncio.wait_for(prov.chat(mid, system, messages, tools, delta, mt, effort), CALL_DEADLINE)
+                        resp = await asyncio.wait_for(prov.chat(mid, *sent, tools, delta, mt, effort), CALL_DEADLINE)
                     except TimeoutError:
                         raise LLMError(f"pas de réponse complète en {CALL_DEADLINE // 60} min", retryable=True, kind="timeout") from None
                     self.record_usage(user_id, resp, purpose)
                     self.stalled.pop(ref, None)
+                    if masked:
+                        if delta:
+                            await delta.flush()
+                        resp.text = mask.unmask(resp.text, user_id)
+                        for tc in resp.tool_calls:
+                            tc.arguments = mask.unmask(tc.arguments, user_id)
                     return resp
                 except LLMError as e:
                     log.warning("modèle %s (essai %d) : %s", ref, attempt + 1, e)

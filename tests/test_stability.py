@@ -399,7 +399,7 @@ async def test_one_broken_routine_never_holds_back_the_others(fake, user):
     from ely import auth
     from ely.scheduler import run_due_schedules
 
-    fake.script = lambda model, system, messages, tools: '{"done": true}' if model == "fast" else "C'est fait."
+    fake.script = lambda model, system, messages, tools: '{"done": true}' if model == "fast" else "Pensez aux plantes."
     lea = auth.create_user(f"lea{time.time_ns()}@x.fr", "Léa", "motdepasse")
     auth.update_user_settings(lea["id"], timezone="Europe/Pariss")  # faute de frappe d'une ancienne version
     broken = _schedule(user, "Rapport du matin", cron="61 * * * *")
@@ -409,7 +409,7 @@ async def test_one_broken_routine_never_holds_back_the_others(fake, user):
     assert "erreur" in db.val("SELECT last_status FROM schedules WHERE id = ?", (broken,))
     cid = db.val("SELECT conversation_id FROM schedules WHERE id = ?", (leas,))
     await wait_idle(cid)
-    assert last_answer(cid)["content"] == "C'est fait."  # son fuseau illisible ne fait pas échouer sa tâche
+    assert last_answer(cid)["content"] == "Pensez aux plantes."  # son fuseau illisible ne fait pas échouer sa tâche
     assert db.val("SELECT last_status FROM schedules WHERE id = ?", (leas,)) == "terminée"
 
 

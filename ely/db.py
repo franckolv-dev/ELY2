@@ -93,6 +93,14 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at REAL NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS mask_aliases (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    n INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    UNIQUE (user_id, value),
+    UNIQUE (user_id, n)
+);
 CREATE TABLE IF NOT EXISTS memories_trash (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
