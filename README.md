@@ -25,7 +25,8 @@ The interface is bilingual (English / French, formal "vous" by default), and Ely
   in the database, MCP tools are reserved to the administrator, and file uploads are capped. See [Security](#security).
 - **Daily database backups**, plus one before each change Ely makes to its own code. See [Architecture](#architecture).
 - **Routines that actually deliver**: a scheduled task can no longer end without acting or without sending the
-  notification it promised, and on a small local model it starts directly on the escalation model.
+  notification it promised. The local model goes first; if the result is rejected the escalation model takes over, and
+  starts straight away next time if that keeps happening.
 - **Sturdier every day**: an email cut off mid-send is never sent twice, reading an email no longer marks it as read,
   Google Calendar goes beyond 100 events, and long conversations load page by page.
 - **Starts with your Mac, for real**: `./ely.sh service` now works when Ely lives in Documents, and says so if macOS
@@ -279,7 +280,9 @@ To understand a failure, the session reads back the full course of past tasks (r
 controller refusals): "work out why you failed to order on that site" is enough.
 
 It's **recursive**: the improvement process (`ely/selfdev/`) is itself part of the code Ely can improve.
-A session runs every night at 4 am if there was any activity (can be turned off). The administrator can start one
+Every night (Settings → Self-improvement, off by default), Ely reviews her failures, looks for their cause and draws
+methods from them, kept only if they clearly do better when put to the test; her code is left alone. Once a week, a
+review may propose a code change for a cause that keeps coming back. The administrator can start one
 by hand (Settings → Self-improvement), or simply ask in the chat: "improve yourself to…". These sessions use their
 own model (Settings → Models → Self-improvement; automatic: the escalation model).
 
@@ -401,10 +404,16 @@ again.
 
 ## What was deliberately removed
 
-Data anonymisation, human-in-the-loop approvals (HITL), GDPR and "sovereignty" layers, multi-agent supervisor,
+Automatic data anonymisation, approval of every action, GDPR and "sovereignty" layers, multi-agent supervisor,
 200 redundant tools, complexity routers, 9 Docker containers, native apps, 3D avatar.
 Measurements on the previous project showed it: these layers cost more than they returned. Only what moves
 the task forward remains.
+
+Two of them came back in a lighter form. **Action control**: Ely asks before sending, publishing, paying or deleting
+anything you didn't ask for. **Direct identifiers**, off by default: with `ELY_MASK_IDENTIFIERS=true`, email addresses,
+phone numbers, IBANs, card and French social security numbers are replaced by aliases in what goes to a cloud model, and
+restored in its answers and tool calls. This is not anonymisation: names, message contents and images are still sent.
+Only a local model keeps everything on your machine. Sessions handed to Claude Code are not covered.
 
 ## Known limits
 

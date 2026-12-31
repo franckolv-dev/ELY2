@@ -106,6 +106,10 @@ async def dynamic_block(user: dict, objective: str, channel: str = "web") -> str
         if mems:
             parts.append("# Souvenirs pertinents\n" + "\n".join(f"- {m['content']}" for m in mems))
         skills = store.relevant_skills(user["id"], objective, k=2)
+        from ..selfdev.journal import on_trial
+
+        if m := on_trial(objective):  # méthode à l'épreuve sur cette routine : elle remplace la version en place
+            skills = [{"name": m["name"], "content": m["content"]}, *(s for s in skills if s["name"].lower() != m["name"].lower())]
         if skills:
             parts.append("# Compétences apprises utiles pour cette demande (suis-les, améliore-les si besoin)\n" +
                          "\n\n".join(f"## {s['name']}\n{s['content']}" for s in skills))

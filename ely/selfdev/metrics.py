@@ -61,6 +61,12 @@ def collect(days: float = 7) -> dict:
 
 
 def report(days: float = 7) -> str:
+    from . import journal
+
+    return f"{_measures(days)}\n\n{journal.report(max(days, 28))}"
+
+
+def _measures(days: float) -> str:
     d = collect(days)
     lines = [f"# Performances d'Ely sur {d['days']:g} jour(s)",
              f"Tâches : {d['runs']} · statuts : {d['by_status']} · durée moyenne {d['avg_duration_s']} s · {d['avg_steps']} étapes en moyenne",

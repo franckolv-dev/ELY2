@@ -160,6 +160,13 @@ async def _run(ctx: ToolContext, argv: list[str], timeout: int) -> ToolResult:
     ws = ctx.workspace
     before = _snapshot(ws)
     env = child_env(ws)
+    if settings.replay:  # tâche rejouée : le code ne touche ni au réseau, ni à rien hors de sa copie des fichiers
+        from .. import sandbox
+
+        tmp = settings.data_dir / "tmp"
+        tmp.mkdir(exist_ok=True)
+        env.update(HOME=str(tmp), TMPDIR=str(tmp))
+        argv = sandbox.wrap(argv, [], [ws, tmp])
     proc = await asyncio.create_subprocess_exec(*argv, cwd=str(ws), env=env, stdout=asyncio.subprocess.PIPE,
                                                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
 

@@ -24,7 +24,8 @@ Un seul processus, une seule base SQLite, zéro service à maintenir.
 - **Sauvegarde quotidienne de la base**, et une avant chaque modification qu'Ely apporte à son propre code. Voir
   [Architecture](#architecture).
 - **Des routines qui vont au bout** : une tâche planifiée ne se termine plus sans avoir agi ni envoyé la notification
-  promise, et sur un petit modèle local elle démarre directement sur le modèle d'escalade.
+  promise. Le modèle local commence ; si le résultat est refusé, le modèle d'escalade prend le relais, et d'emblée les
+  fois suivantes si cela se répète.
 - **Plus robuste au quotidien** : un e-mail coupé en plein envoi n'est jamais renvoyé en double, lire un e-mail ne le
   marque plus comme lu, Google Agenda dépasse les 100 événements, et les longues conversations se chargent par pages.
 - **Démarre vraiment avec le Mac** : `./ely.sh service` fonctionne quand Ely est rangée dans Documents, et le dit si
@@ -290,8 +291,9 @@ Pour comprendre un échec, la session relit le déroulé complet des tâches pas
 refus du contrôleur) : « analyse pourquoi tu as échoué à commander sur tel site » suffit.
 
 C'est **récursif** : le processus d'amélioration (`ely/selfdev/`) fait lui-même partie du code qu'Ely peut améliorer.
-Une session peut tourner chaque nuit s'il y a eu de l'activité (Réglages → Auto-amélioration, éteinte par défaut) :
-elle ne fait que proposer. L'administrateur peut en lancer une à
+Chaque nuit (Réglages → Auto-amélioration, éteint par défaut), Ely relève ses échecs, en cherche la cause et en tire des
+méthodes, gardées seulement si elles réussissent nettement mieux à l'épreuve ; elle ne touche pas à son code. Une fois par
+semaine, une revue peut proposer une correction du code pour une cause qui se répète. L'administrateur peut en lancer une à
 la main (Réglages → Auto-amélioration), ou simplement demander dans le chat : « améliore-toi pour… ». Ces sessions
 utilisent leur propre modèle (Réglages → Modèles → Auto-amélioration ; automatique : le modèle d'escalade).
 
@@ -413,10 +415,17 @@ elle, les mots de passe et connexions enregistrés seraient à ressaisir.
 
 ## Ce qui a été volontairement retiré
 
-Anonymisation des données, validations humaines (HITL), couches RGPD et « souveraineté », superviseur multi-agents,
+Anonymisation automatique des données, validation de chaque action, couches RGPD et « souveraineté », superviseur multi-agents,
 200 outils redondants, routeurs de complexité, 9 conteneurs Docker, applications natives, avatar 3D.
 Les mesures de l'ancien projet l'ont montré : ces couches coûtaient plus qu'elles ne rapportaient. Il ne reste que ce
 qui fait avancer la tâche.
+
+Deux sont revenues, en plus léger. **Le contrôle des actions** : Ely demande avant d'envoyer, publier, payer ou supprimer
+ce que vous n'avez pas demandé. **Les identifiants directs**, éteint par défaut : avec `ELY_MASK_IDENTIFIERS=true`, adresses
+e-mail, téléphones, IBAN, numéros de carte et de sécurité sociale sont remplacés par des alias dans ce qui part vers un
+modèle distant, puis rétablis dans ses réponses et ses appels d'outils. Ce n'est pas une anonymisation : noms, contenus et
+images partent toujours. Seul un modèle local garde tout sur votre machine. Les missions confiées à Claude Code ne sont
+pas couvertes.
 
 ## Limites à connaître
 

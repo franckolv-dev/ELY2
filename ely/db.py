@@ -93,6 +93,14 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at REAL NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS mask_aliases (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    n INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    UNIQUE (user_id, value),
+    UNIQUE (user_id, n)
+);
 CREATE TABLE IF NOT EXISTS memories_trash (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -232,6 +240,54 @@ CREATE TABLE IF NOT EXISTS action_checks (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_checks_run ON action_checks(run_id, signature);
+CREATE TABLE IF NOT EXISTS failures (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    run_id INTEGER UNIQUE NOT NULL,
+    schedule_id INTEGER,
+    signal TEXT NOT NULL,
+    family TEXT DEFAULT '',
+    cause TEXT DEFAULT '',
+    finding TEXT DEFAULT '',
+    criteria TEXT DEFAULT '[]',
+    status TEXT DEFAULT 'à analyser',
+    folder TEXT DEFAULT '',
+    happened_at REAL NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS methods (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    failure_id INTEGER,
+    schedule_id INTEGER,
+    skill_id INTEGER,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    content TEXT NOT NULL,
+    previous TEXT DEFAULT '',
+    status TEXT NOT NULL,
+    before_ok INTEGER,
+    before_n INTEGER,
+    after_ok INTEGER,
+    after_n INTEGER,
+    reason TEXT DEFAULT '',
+    started_at REAL,
+    decided_at REAL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bench_scores (
+    id INTEGER PRIMARY KEY,
+    failure_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    detail TEXT DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvement_causes (
+    improvement_id INTEGER PRIMARY KEY,
+    cause TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

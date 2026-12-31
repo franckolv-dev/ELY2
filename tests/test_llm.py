@@ -457,8 +457,8 @@ async def test_llamacpp_is_configured_by_its_address_and_counts_as_local(server,
     assert registry.resolve("main") is None and registry.unreachable_local() == ["llamacpp"]
 
 
-async def test_a_scheduled_task_on_llamacpp_starts_on_the_strong_model(fake, user):
-    """Les routines gardent leur règle : modèle d'escalade dès le départ quand le principal est local."""
+async def test_a_scheduled_task_starts_on_llamacpp(fake, user):
+    """Le modèle local commence aussi les routines ; celle-ci n'agit pas, l'escalade prend le relais."""
     from conftest import FakeProvider, new_conversation, wait_idle
 
     from ely.agent.runner import runner
@@ -473,4 +473,4 @@ async def test_a_scheduled_task_on_llamacpp_starts_on_the_strong_model(fake, use
     cid = new_conversation(user)
     await runner.submit(user, cid, "[Tâche planifiée #1] Relève les actualités", kind="scheduled")
     await wait_idle(cid)
-    assert not local.calls and any(c["model"] == "agent" for c in fake.calls)
+    assert local.calls and any(c["model"] == "agent" and c["tools"] for c in fake.calls)

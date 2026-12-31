@@ -471,6 +471,10 @@ function SelfDev({ openConversation }) {
   const [guide, setGuide] = useState(null);
   const [detail, setDetail] = useState(null);
   const [pw, setPw] = useState({});
+  const [opened, setOpened] = useState(null);
+  async function decide(id, keep) {
+    try { await post(`/api/admin/methods/${id}`, { keep }); reload(); } catch (e) { toast(e.message, 7000); }
+  }
   if (!data) return html`<${Loading} />`;
   const m = data.metrics;
   const ok = (m.by_status.done || 0);
@@ -490,8 +494,19 @@ function SelfDev({ openConversation }) {
         }}>${t("self.launch")}</button></div>
       <label class="toggle small"><${Switch} checked=${data.auto} onChange=${async (v) => { await put("/api/admin/selfdev", { auto: v }); reload(); }} />
         ${t("self.nightly")} <input class="input" type="number" min="0" max="23" style="width:72px;min-height:34px" value=${data.hour}
-          onChange=${async (e) => { await put("/api/admin/selfdev", { hour: parseInt(e.target.value) }); reload(); }} /> ${t("self.hour")}</label>
+          onChange=${async (e) => { await put("/api/admin/selfdev", { hour: parseInt(e.target.value) }); reload(); }} /> ${t("self.hour")}
+        <select class="input" style="width:auto;min-height:34px" value=${data.weekday}
+          onChange=${async (e) => { await put("/api/admin/selfdev", { weekday: parseInt(e.target.value) }); reload(); }}>
+          ${t("self.days").split(",").map((d, i) => html`<option value=${i}>${d}</option>`)}</select></label>
     <//>
+    ${data.methods.length ? html`<${Row} title=${t("self.methods")} hint=${t("self.methodsHint")}><div class="list">${data.methods.map((x) => html`<div class="list-item" key=${x.id}>
+      <div class="grow"><b style="cursor:pointer" onClick=${() => setOpened(opened === x.id ? null : x.id)}>${x.name}</b>
+        <div class="tags"><span class="tag">${x.status}</span><span>${x.after_n ? t("self.score", { b: `${x.before_ok}/${x.before_n}`, a: `${x.after_ok}/${x.after_n}` }) + " · " : ""}${dateTime(x.created_at)}</span></div>
+        ${x.reason ? html`<div class="small muted">${x.reason}</div>` : null}
+        ${opened === x.id ? html`${x.finding ? html`<div class="small muted">${x.finding}</div>` : null}<pre class="diff">${x.content}</pre>` : null}</div>
+      ${x.status === "en attente" ? html`<button class="btn small primary" onClick=${() => decide(x.id, true)}>${t("self.keep")}</button>` : null}
+      ${["en attente", "à l'essai", "adoptée"].includes(x.status) ? html`<button class="btn small" onClick=${() => confirm(t("self.withdrawConfirm")) && decide(x.id, false)}>${t("self.withdraw")}</button>` : null}
+    </div>`)}</div><//>` : null}
     <${Row} title=${t("self.lessons")} hint=${t("self.lessonsHint")}>
       <textarea class="input" rows="6" value=${guide ?? data.guidelines} placeholder=${t("self.noLessons")} onInput=${(e) => setGuide(e.target.value)}></textarea>
       <div><button class="btn" disabled=${guide === null} onClick=${async () => { await put("/api/admin/selfdev", { guidelines: guide }); setGuide(null); reload(); toast(t("common.saved")); }}>${t("common.save")}</button></div>

@@ -197,20 +197,27 @@ def test_stable_prompt_asks_before_irreversible_actions():
 # ------------------------------------------------------------------ B3 : auto-amélioration nocturne
 async def test_nightly_self_improvement_is_off_unless_turned_on(user, monkeypatch):
     from ely import scheduler
-    from ely.selfdev import tools as selfdev_tools
+    from ely.selfdev import journal
 
     started = []
-    monkeypatch.setattr(selfdev_tools, "start_session", lambda u, objective: started.append(objective))
+
+    async def night():
+        started.append(1)
+
+    monkeypatch.setattr(journal, "night", night)
+    db.set_setting("selfdev_weekday", (dt.datetime.now(ZoneInfo(settings.timezone)).weekday() + 1) % 7)
     db.run("DELETE FROM app_settings WHERE key IN ('selfdev_auto', 'selfdev_last_day')")
     db.set_setting("selfdev_hour", dt.datetime.now(ZoneInfo(settings.timezone)).hour)
     cid = new_conversation(user)
     db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="x",
               created_at=time.time(), updated_at=time.time())
-    await scheduler.daily_self_improvement()
+    await scheduler.self_improvement()
     assert started == []
     db.set_setting("selfdev_auto", True)  # l'administrateur peut toujours l'allumer
-    await scheduler.daily_self_improvement()
+    await scheduler.self_improvement()
+    await scheduler.learning
     assert len(started) == 1
+    db.run("DELETE FROM app_settings WHERE key IN ('selfdev_auto', 'selfdev_weekday')")
 
 
 def test_admin_settings_show_the_nightly_session_off_by_default(user):

@@ -168,7 +168,30 @@ def selfdev_state(user=Depends(auth.admin_user)):
             "guidelines": db.get_setting("learned_guidelines", ""), "plugins": plugins.list_plugins(),
             "journal": db.all("SELECT id, kind, title, detail, commit_sha, status, created_at, length(diff) AS diff_size "
                               "FROM improvements ORDER BY id DESC LIMIT 100"),
+            "weekday": db.get_setting("selfdev_weekday", 6),
+            "methods": db.all("SELECT m.id, m.name, m.description, m.content, m.previous, m.status, m.before_ok, m.before_n, m.after_ok, m.after_n, "
+                              "m.reason, m.created_at, f.cause, f.finding FROM methods m LEFT JOIN failures f ON f.id = m.failure_id "
+                              "ORDER BY m.id DESC LIMIT 50"),
             "metrics": metrics.collect(7)}
+
+
+class MethodIn(BaseModel):
+    keep: bool
+
+
+@router.post("/api/admin/methods/{mid}")
+def method_decision(mid: int, body: MethodIn, user=Depends(auth.admin_user)):
+    """L'administrateur garde une méthode qu'Ely ne pouvait pas éprouver, ou en retire une."""
+    from ..selfdev import journal
+
+    m = db.one("SELECT * FROM methods WHERE id = ?", (mid,))
+    if not m or m["status"] not in (("en attente",) if body.keep else ("en attente", "à l'essai", "adoptée")):
+        raise HTTPException(400, "Cette méthode n'attend pas de décision")
+    if body.keep:
+        journal.adopt(m, "gardée par l'administrateur")
+    else:
+        journal.withdraw(m)
+    return {"ok": True, "status": db.val("SELECT status FROM methods WHERE id = ?", (mid,))}
 
 
 @router.get("/api/admin/improvements/{iid}")
@@ -179,6 +202,7 @@ def improvement(iid: int, user=Depends(auth.admin_user)):
 class SelfdevSettings(BaseModel):
     auto: bool | None = None
     hour: int | None = None
+    weekday: int | None = None
     guidelines: str | None = None
 
 
@@ -188,6 +212,8 @@ def selfdev_settings(body: SelfdevSettings, user=Depends(auth.admin_user)):
         db.set_setting("selfdev_auto", body.auto)
     if body.hour is not None:
         db.set_setting("selfdev_hour", max(0, min(23, body.hour)))
+    if body.weekday is not None:
+        db.set_setting("selfdev_weekday", max(0, min(6, body.weekday)))
     if body.guidelines is not None:
         db.set_setting("learned_guidelines", body.guidelines)
     return {"ok": True}

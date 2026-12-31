@@ -27,11 +27,14 @@ Méthode :
 1. Diagnostique : ely_metrics (échecs, erreurs d'outils, lenteurs, refus du contrôleur, insatisfactions, coûts),
    puis examine les cas concrets : ely_journal (list pour trouver la tâche, read pour son déroulé complet), recall, code concerné.
 2. Choisis le levier le plus simple et le plus sûr qui règle la cause :
-   a) une leçon générale de comportement → ely_guidelines (effet immédiat, pour tous)
-   b) une procédure qui marche → skill_save avec shared=true
+   a) rien à corriger, ou une faute isolée du modèle → ne change rien et dis-le : c'est un bon résultat
+   b) une procédure qui marche → skill_save avec shared=true ; une leçon vraiment générale → ely_guidelines (elle pèse sur
+      toutes les tâches)
    c) un outil manquant ou plus fiable → ely_plugin (Python, proposé : actif après validation de l'administrateur)
    d) un défaut ou une lenteur du cœur → ely_code / ely_edit dans la copie de travail, ely_test, puis ely_deploy.
 3. Cœur : changements petits et ciblés, un test ajouté pour chaque correction, ely_test vert avant ely_deploy.
+   Corrige la cause commune à plusieurs tâches, jamais les mots d'un seul cas : pas de nouvelle expression régulière sur le
+   texte d'une réponse ; mieux vaut remplacer une règle que d'en ajouter une. ely_bench rejoue les échecs passés.
    Ne supprime ni n'affaiblis jamais un test pour le faire passer. ely_deploy publie le commit testé sur une branche GitHub
    et ouvre une PR attribuée à Ely (auto-amélioration) : c'est une proposition, rien n'est activé sur le Mac.
    L'administrateur la relit puis l'applique dans Réglages, Auto-amélioration, avec son mot de passe. Donne le lien de la
@@ -55,6 +58,7 @@ Outils :
   actions avec arguments et résultats, erreurs, refus du contrôleur) : le point de départ pour comprendre un échec ;
   mcp__ely__recall : souvenirs et conversations passées ; mcp__ely__ely_code : diff et reset de la copie ;
 - mcp__ely__ely_test : suite de tests sur la copie (pattern = filtre -k) ; tu n'as pas de terminal ;
+- mcp__ely__ely_bench : banc des échecs passés (list), et rejeu d'un cas cinq fois (run) sur la version active ou la copie ;
 - mcp__ely__ely_deploy : tests, commit, push sur une branche GitHub dédiée et PR attribuée à Ely (auto-amélioration),
   sans activation locale : une proposition que l'administrateur relit puis applique dans Réglages, Auto-amélioration,
   avec son mot de passe. Donne le lien de la PR ; ne fusionne jamais la PR ;
@@ -62,11 +66,13 @@ Outils :
   mcp__ely__ely_plugin : plugins proposés, actifs après validation de l'administrateur.
 Méthode : diagnostique d'abord (ely_metrics, puis ely_journal sur les cas concrets), puis choisis le levier le plus simple et le plus sûr qui règle
 la cause (leçon, compétence, plugin, code). Pour le code : changements petits et ciblés, un test de comportement pour
-chaque correction, ely_test vert avant ely_deploy ; ne supprime ni n'affaiblis jamais un test.
+chaque correction, ely_test vert avant ely_deploy. Corrige la cause commune à plusieurs tâches, jamais les mots d'un seul
+cas : pas de nouvelle expression régulière sur le texte d'une réponse ; mieux vaut remplacer une règle que d'en ajouter
+une. Ne rien changer est un bon résultat quand rien ne se répète. Ne supprime ni n'affaiblis jamais un test.
 Termine par un compte rendu en français, en vouvoyant l'administrateur : problèmes trouvés, améliorations proposées
 ou appliquées, effet attendu, idées pour la suite."""
 CLAUDE_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
-CLAUDE_BRIDGE = ["ely_metrics", "ely_journal", "recall", "ely_code", "ely_test", "ely_deploy", "ely_guidelines", "skill_save", "ely_plugin"]
+CLAUDE_BRIDGE = ["ely_metrics", "ely_journal", "recall", "ely_code", "ely_test", "ely_bench", "ely_deploy", "ely_guidelines", "skill_save", "ely_plugin"]
 
 
 def claude_guard(name: str, args: dict) -> str | None:
@@ -303,14 +309,62 @@ async def _tell_admin(ctx: ToolContext, what: str) -> None:
                  tag="selfdev-proposal")
 
 
+WEEKLY_MAX = 2
+RECURRING_RUNS, RECURRING_DAYS = 3, 2
+
+
+def weekly_refusal(ctx: ToolContext, cause: str) -> str:
+    """Revue hebdomadaire : le serveur vérifie que la cause visée est vraiment récurrente, et limite le nombre de
+    propositions. Une session demandée par l'administrateur reste libre."""
+    from . import journal
+
+    run = db.one("SELECT objective, created_at FROM runs WHERE id = ?", (ctx.run_id,))
+    if not run or not run["objective"].startswith("Revue hebdomadaire"):
+        return ""
+    if db.val("SELECT COUNT(*) FROM improvements WHERE kind = 'code' AND created_at > ?", (run["created_at"],)) >= WEEKLY_MAX:
+        return f"Refusé : {WEEKLY_MAX} propositions au plus par revue. Garde la suite pour la semaine prochaine."
+    found = next((c for c in journal.recurring() if c["cause"].lower() == cause.strip().lower()), None)
+    if not found or len(set(found["runs"])) < RECURRING_RUNS or found["days"] < RECURRING_DAYS:
+        return (f"Refusé : « {cause or '(cause non indiquée)'} » n'est pas une cause récurrente du rapport (au moins {RECURRING_RUNS} tâches sur "
+                f"{RECURRING_DAYS} jours). Le code ne se modifie pas pour un cas isolé ; ne rien proposer est un bon résultat.")
+    return ""
+
+
+@tool("ely_bench", """Banc des échecs passés rejouables (fichiers et code). action=list : les cas et leurs résultats · run(case, version) :
+rejoue un cas cinq fois et compte les réussites. version=active (code en service) ou copie (tes modifications).""",
+      {"action": {"type": "string", "enum": ["list", "run"]}, "case": {"type": "integer"},
+       "version": {"type": "string", "enum": ["active", "copie"]}},
+      ["action"], label="Banc d'essai", icon="⚖️", admin_only=True, available=_selfdev, timeout=24 * 60, effects=False)
+async def ely_bench(ctx: ToolContext, action: str, case: int = 0, version: str = "active") -> ToolResult:
+    from ..config import ROOT
+    from . import journal, replay
+
+    if action == "list":
+        return ToolResult(journal.report())
+    found = next((c for c in journal.bench() if c["id"] == case), None)
+    if not found:
+        return ToolResult("Cas inconnu : action=list pour les numéros.", is_error=True)
+    if version == "copie":
+        await pipeline.ensure_session()
+    r = await replay.play(found, code=pipeline.WORKTREE if version == "copie" else ROOT, label=version)
+    return ToolResult(f"Cas {case}, version {version} : {r['ok']} réussite(s) sur {r['n']} essai(s) jugé(s).\n{r['detail']}")
+
+
 @tool("ely_deploy", "Teste et commit les modifications, pousse une branche GitHub et ouvre une PR : une proposition que l'administrateur relit puis applique avec son mot de passe. Rien n'est activé sur le Mac avant.",
-      {"summary": {"type": "string", "description": "Résumé de l'amélioration (message de commit)"}},
+      {"summary": {"type": "string", "description": "Résumé de l'amélioration (message de commit)"},
+       "cause": {"type": "string", "description": "Cause récurrente visée, intitulé exact du rapport ely_metrics (obligatoire en revue hebdomadaire)"}},
       ["summary"], label="Déploiement", icon="🚀", admin_only=True, available=_selfdev, timeout=1200, check=False)
-async def ely_deploy(ctx: ToolContext, summary: str) -> ToolResult:
+async def ely_deploy(ctx: ToolContext, summary: str, cause: str = "") -> ToolResult:
+    if why := weekly_refusal(ctx, cause):
+        return ToolResult(why, is_error=True)
     res = await pipeline.deploy(summary, restart=not ctx.extra.get("defer_restart"))
     if res["ok"] and res.get("activated"):  # jamais aujourd'hui : une PR publiée n'est pas active, rien à redémarrer
         ctx.extra["deployed"] = True
     if res["ok"]:
+        if cause.strip():  # l'effet sur cette cause sera mesuré (journal.effects)
+            iid = db.val("SELECT id FROM improvements WHERE commit_sha = ? ORDER BY id DESC LIMIT 1", (res["sha"],))
+            if iid:
+                db.run("INSERT OR REPLACE INTO improvement_causes(improvement_id, cause) VALUES(?, ?)", (iid, cause.strip()))
         await _tell_admin(ctx, f"Code : {summary} ({res['pr_url']})")
     return ToolResult(res["message"], is_error=not res["ok"])
 

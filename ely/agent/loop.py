@@ -12,6 +12,7 @@ Garanties :
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ import re
 import time
 import unicodedata
 from dataclasses import replace
+from pathlib import Path
 from urllib.parse import unquote
 
 from .. import trust
@@ -29,12 +31,17 @@ from ..llm import LLMError, claude_agent, parse_json_loose, registry
 from ..llm.base import LLMResponse, estimate_tokens, message_text
 from ..llm.registry import LOCAL, STALL_PENALTY
 from ..tools import EXTERNAL_END, EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
+from . import checker, evidence
 from .prompts import STABLE, dynamic_block, today_text
 from .runner import ConvState, Runner, public_message, save_message
 
 log = logging.getLogger("ely.agent")
 
-TRIVIAL = re.compile(r"^\W*(salut|bonjour|bonsoir|coucou|hello|hi|hey|merci|thanks|ok|okay|d'accord|dac|super|parfait|top|génial|cool|bravo|bonne nuit|à plus)\b[^?]{0,30}$", re.I)
+# Politesse seule. « Ok, envoie-le » ou « parfait, publie » commencent pareil mais demandent une action : ils étaient
+# pris pour des banalités et leur réponse n'était jamais contrôlée
+TRIVIAL = re.compile(r"^(?:\W*\b(?:salut|bonjour|bonsoir|coucou|hello|hi|hey|merci|thanks|thank you|ok|okay|d['’]accord|dac|super|"
+                     r"parfait|top|génial|cool|bravo|bonne (?:nuit|soirée|journée)|à (?:plus|demain|bientôt)|beaucoup|bien|très|"
+                     r"c['’]est|ely|tout|pour|et|à toi)\b)+\W*$", re.I)
 LOST = "[Résultat perdu (Ely a redémarré pendant l'action) : vérifie si elle a eu lieu avant de la refaire.]"
 RETRY_DELAYS = [20, 60, 120, 300, 600]
 # Un petit modèle local qui réfléchit jusqu'à sa limite de jetons tenait la tâche « en cours » plus de 3 minutes
@@ -147,17 +154,29 @@ def uncertain_calls(history: list[dict]) -> set[str]:
 
 def _excerpt(text: str, limit: int) -> str:
     """Début d'un résultat, coupure signalée : sans elle, le contrôleur prenait l'absence d'une information pour une erreur."""
-    return text if len(text) <= limit else f"{text[:limit]} [… coupé, {len(text) - limit} car. non montrés]"
+    if len(text) <= limit:
+        return text
+    # la fin compte autant que le début : un script affiche ses totaux en dernier
+    tail = limit * 2 // 5
+    return f"{text[:limit - tail]} [… coupé, {len(text) - limit} car. non montrés] {text[-tail:]}"
 
 
-def action_log(history: list[dict], limit_chars: int = 12000) -> str:
-    """Journal pour le contrôleur. L'en-tête externe est retiré pour que le corps d'un e-mail ou d'une page reste
-    visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 », trois refus en boucle).
+CODE_TOOLS = ("run_python", "run_shell")  # leur sortie est la seule preuve d'un calcul ou d'un rangement
+
+
+def _shown(name: str, untrusted: bool, effects: bool) -> int:
+    """Longueur de l'extrait montré au contrôleur."""
+    return 3000 if name in CODE_TOOLS else 1000 if untrusted or not effects else 600
+
+
+def action_log(history: list[dict], limit_chars: int = 16000) -> str:
+    """Journal pour le contrôleur. L'en-tête externe et la ligne d'autorisation sont retirés : le corps d'un e-mail, d'une
+    page ou la sortie d'un script reste visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 »,
+    trois refus en boucle ; banc du 31/12 : trois scripts dont le contrôleur ne voyait pas un caractère de résultat).
     Les autres lectures (agenda, souvenirs…) ont droit au même extrait que les pages : la réponse s'appuie dessus
     (tâche 584 : agenda coupé à 350 car. juste avant le rendez-vous annoncé, bonne réponse refusée).
-    Tâche longue : les lectures de contenu tiers sont abrégées (les 8 dernières gardent 350 car. utiles) pour
-    préserver le début du journal (bilan notify, mises à la corbeille)."""
-    lines: list[tuple[str, str, str]] = []  # (complet, condensé récent, abrégé ancien)
+    Tâche longue : les résultats les plus anciens sont abrégés d'abord, un par un, jusqu'à tenir dans la limite."""
+    lines: list[list[str]] = []  # versions de plus en plus courtes de chaque action
     results = {m["tool_call_id"]: m for m in history if m["role"] == "tool"}
     for m in history:
         if m["role"] == "assistant":
@@ -165,29 +184,36 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                 r = results.get(tc["id"], {})
                 args = json.dumps(tc.get("arguments", {}), ensure_ascii=False)
                 status = "ÉCHEC" if r.get("is_error") else "ok"
-                content = r.get("content") if isinstance(r.get("content"), str) else ""
+                content = trust.without_note(r.get("content") if isinstance(r.get("content"), str) else "")
                 t = TOOLS.get(tc["name"])
-                if t and t.untrusted:
-                    clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
-                    # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
-                    # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
-                    excerpt = _excerpt(clean, 2400 if tc['name'] == 'browser' and
-                                       tc.get('arguments', {}).get('action') == 'eval' else 1000)
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {excerpt}"
-                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(clean, 350)}"
-                    short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
-                else:
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 1000 if t and not t.effects else 350)}"
-                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 350)}"
-                    short = ""
-                lines.append((full, medium, short))
+                untrusted = bool(t and t.untrusted)
+                if untrusted:
+                    content = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
+                size = _shown(tc["name"], untrusted, not t or t.effects)
+                # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
+                # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
+                if tc["name"] == "browser" and (tc.get("arguments") or {}).get("action") == "eval":
+                    size = 2400
+                head = f"- {tc['name']}({args[:600 if tc['name'] in CODE_TOOLS else 200]}) → {status} : "
+                versions = [head + _excerpt(content, size)]
+                if size > 1000:
+                    versions.append(f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 1000)}")
+                versions.append(f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 350)}")
+                versions.append(f"- {tc['name']}({args[:120]}) → {status} : " + (
+                    " ".join(content.split())[:100] if untrusted else _excerpt(content, 100)))
+                lines.append(versions)
         elif m["role"] == "user" and m.get("kind") == "control":
-            line = f"- [contrôle] {message_text(m)[:200]}"
-            lines.append((line, line, ""))
-    text = "\n".join(full for full, _, _ in lines)
-    if len(text) > limit_chars:
-        recent = len(lines) - 8
-        text = "\n".join(short if short and i < recent else medium for i, (_, medium, short) in enumerate(lines))
+            lines.append([f"- [contrôle] {message_text(m)[:200]}"])
+    size = sum(len(v[0]) + 1 for v in lines)
+    for keep in (2, 0):  # les deux dernières actions, celles qui prouvent le résultat, ne sont abrégées qu'en dernier
+        for level in range(4):
+            for v in lines[:len(lines) - keep]:
+                if size <= limit_chars:
+                    break
+                if len(v) > 1 and (level or len(v[0]) > 1200):  # d'abord les plus longues, puis toutes
+                    size -= len(v[0]) - len(v[1])
+                    v.pop(0)
+    text = "\n".join(v[0] for v in lines)
     # Les captures Gmail commencent par un long bandeau de navigation. Dans une tâche de tri
     # (run 486 : 88 appels), l'abrègement à 100 caractères effaçait le compteur et la dernière
     # page des premières recherches : le contrôleur ne voyait plus les preuves pourtant recueillies.
@@ -285,7 +311,7 @@ ALREADY_NOTIFIED = ("\nLe compte rendu a déjà été envoyé par notify : n'en 
                     "manquait vraiment, fais-la puis envoie un seul court complément.")
 
 
-def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
+def obvious_gap(objective: str, history: list[dict], answer: str, before: list[dict] = ()) -> str:
     """Manque flagrant, constaté sans modèle : le petit modèle du contrôleur laissait passer un rapport de tâche planifiée
     aux liens fictifs, jamais envoyé par notify. Chaque remarque n'est faite qu'une fois (sauf l'absence totale d'action)."""
     noted = [m.get("content") for m in history if m.get("kind") == "control"]
@@ -303,6 +329,8 @@ def obvious_gap(objective: str, history: list[dict], answer: str) -> str:
     if DEEP_RESEARCH.search(objective) and "delegate" not in calls and sum(n in WEB_TOOLS for n in calls) < 3 \
             and not any(SHALLOW in str(n) for n in noted):
         return SHALLOW
+    if evidence.unproven_claim(answer, history, before) and not evidence.noted(history, evidence.NOTHING_DONE):
+        return evidence.NOTHING_DONE
     if PLACEHOLDER.search(answer or "") and not any(FICTIVE in str(n) for n in noted):
         return FICTIVE
     if scheduled and NOTIFY_WANTED.search(objective) and not ("compte rendu interne" in objective.lower() and NO_NOTIFY_DIRECTIVE.search(objective)) \
@@ -442,11 +470,42 @@ def read_verdict(raw: str) -> tuple[bool, str]:
     raise ValueError(f"verdict illisible : {raw[:200]}")
 
 
+def remaining_for(raw: str) -> str:
+    """Champ « reste_a » du verdict : agent, personne ou rien ; vide si le contrôleur ne le donne pas (les règles sur la
+    phrase, réglées sur de petits modèles, prennent alors le relais)."""
+    try:
+        v = parse_json_loose(raw)
+    except ValueError:
+        return ""
+    who = str(v.get("reste_a") or "").strip().lower() if isinstance(v, dict) else ""
+    return who if who in ("agent", "personne", "rien") else ""
+
+
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
                  memories: str = "", relay_on_refusal: bool = False,
-                 on_delta=None) -> tuple[bool | None, str]:
-    if gap := obvious_gap(objective, history, answer) or missing_files(answer, user_id):
+                 on_delta=None, before: list[dict] = (), shown: bool = False, checks=None, on_check=None) -> tuple[bool | None, str]:
+    """`before` : tâches précédentes de la conversation ; `shown` : la personne voit aussi les messages intermédiaires ;
+    `checks` : outils de lecture seule du contrôleur (ely/agent/checker.py).
+    (None, "") : pas de verdict, ou une annonce restée sans preuve après une relance ; la tâche reste « non confirmée »."""
+    if gap := missing_files(answer, user_id) or obvious_gap(objective, history, answer, before):
         return False, gap
+    done, missing, raw = await _verdict(objective, history, answer, user_id, today, memories, relay_on_refusal, on_delta,
+                                        before, shown, checks, on_check)
+    if not done:
+        return done, missing
+    if claims := evidence.unproven_actions(raw, history, before):
+        if evidence.noted(history, evidence.UNPROVEN[:50]):
+            return None, ""
+        return False, evidence.UNPROVEN.format(what=" ; ".join(claims)[:400])
+    if evidence.unproven_claim(answer, history, before):  # déjà relancée pour cela (obvious_gap), et toujours rien de fait
+        return None, ""
+    return True, ""
+
+
+async def _verdict(objective: str, history: list[dict], answer: str, user_id: int, today: str, memories: str,
+                   relay_on_refusal: bool, on_delta, before: list[dict], shown: bool, checks=None,
+                   on_check=None) -> tuple[bool | None, str, str]:
+    """Avis du modèle : (satisfaite, manque, réponse brute)."""
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
     scheduled = objective.startswith("[Tâche planifiée")
     hypothetical = not scheduled and bool(HYPOTHETICAL.search(objective))
@@ -463,14 +522,19 @@ async def verify(objective: str, history: list[dict], answer: str, user_id: int,
         "- Modifier une routine, une veille ou une tâche planifiée (fréquence, conditions d'envoi, contenu) est une action :\n"
         "  satisfaite seulement par un appel schedule (update) réussi, jamais par « c'est noté »."
     )
+    context = evidence.context_block(before, user_id) if before and not scheduled else ""
+    context_part = (f"\nÉCHANGES PRÉCÉDENTS (pour comprendre la demande et savoir ce qui est déjà fait ; ne les rejuge pas) :\n"
+                    f"{context}\n" if context else "")
+    said = evidence.shown_before_answer(history) if shown else ""
+    said_part = f"\nMESSAGES DÉJÀ AFFICHÉS À LA PERSONNE PENDANT LA TÂCHE (ils font partie de la réponse) :\n{said}\n" if said else ""
     prompt = f"""Tu es le contrôleur qualité d'un agent autonome. Détermine si la DEMANDE de l'utilisateur est entièrement satisfaite.
 {when}
 DEMANDE (et ajouts éventuels) :
 {objective[:4000]}
-{mem_block}
+{context_part}{mem_block}
 ACTIONS EFFECTUÉES PAR L'AGENT (outils et résultats) :
 {action_log(history)}
-
+{said_part}
 RÉPONSE FINALE DE L'AGENT :
 {answer[:4000]}
 
@@ -495,7 +559,8 @@ Règles :
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
 - Une consigne explicite « compte rendu interne uniquement ; ne pas appeler notify/Telegram » prime sur toute habitude
   de notifier les tâches planifiées : ne réclame jamais notify pour ce bilan sans preuve d'une urgence visée par la demande.
-- Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
+- Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi, et ne pas refuser pour un détail de
+  forme (titre, signature, intitulé d'une section) : seul un manque de fond justifie alors une relance. Ne pas redemander une preuve
   que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
   une période a déjà été traité lors d'une tâche précédente : ne demande pas de le revérifier si la demande ne l'exige pas
@@ -504,20 +569,43 @@ Règles :
   une information ne prouve pas que la réponse est fausse. Ne refuse pas pour ce seul motif.
 - Seule la DEMANDE fixe ce qui est attendu : un sujet présent uniquement dans les souvenirs, ou une action que l'agent
   propose en option dans sa réponse, n'est pas un manque.
+- Ce qui a été fait dans les échanges précédents reste acquis : ne demande pas de le refaire ni de le reprouver.
 {hypothetical_rule}{schedule_rule}
-Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)"}}"""
-    deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
+{checker.RULES if checks else ""}
+Dans « actions », relève chaque action que la réponse présente comme faite et qui change quelque chose (envoyé, créé,
+modifié, supprimé, mémorisé, publié, réservé…), avec le nom exact de l'outil dont le résultat ci-dessus la prouve, ou ""
+si aucun ne la prouve. Lire, chercher, calculer ou rédiger dans la réponse n'en est pas une. Aucune action : liste vide.
+
+Si « done » est false, « reste_a » dit qui peut faire ce qui manque : "agent" (il a encore un moyen d'agir), "personne"
+(seule la personne le peut, et l'agent le lui a dit) ou "rien" (rien ne manque vraiment).
+
+Réponds uniquement en JSON : {{"done": true ou false, "missing": "TOUT ce qui manque, en une seule fois, et comment y arriver (bref)", "reste_a": "agent", "personne" ou "rien", "actions": [{{"annonce": "ce qui est annoncé comme fait", "outil": "nom de l'outil"}}]}}"""
+    allowed = VERIFY_DEADLINE * 3 if checks else VERIFY_DEADLINE  # recompter prend plusieurs allers-retours
+
+    def ask(model: str | None):
+        return checker.ask(prompt, checks, role="fast", user_id=user_id, purpose="verify", model=model, on_delta=on_delta,
+                           on_check=on_check)
+
+    deadline = asyncio.get_running_loop().time() + allowed
     relay = None
     for attempt in range(2):
         try:
             left = deadline - asyncio.get_running_loop().time()
-            raw = await asyncio.wait_for(registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                                           purpose="verify", model=relay, on_delta=on_delta), max(left, 0.01))
+            raw = await asyncio.wait_for(ask(relay), max(left, 0.01))
             done, missing = read_verdict(raw)
-            missing = missing[:600]
-            if not done and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
+            missing = missing[:1200]
+            left_to = remaining_for(raw)
+            if not done and relaunched_since_notify(history):
+                # bilan déjà livré, puis déjà complété : trois manques signalés un par un faisaient trois messages Telegram de
+                # plus (résumé du 31/12). L'écart reste noté comme un refus, pour l'analyse de la nuit.
+                log.info("contrôleur : bilan livré et complété, pas de nouvelle relance : %s", missing[:300])
+                return True, "", ""
+            if not done and left_to in ("personne", "rien"):
+                log.info("contrôleur : refus sans suite pour l'agent (%s) : %s", left_to, missing[:200])
+                return True, "", ""
+            if not done and left_to != "agent" and (reconnect_only(history, answer, missing) or user_only(missing)
                              or nothing_asked(objective, missing) or forbidden_notification_only(objective, answer, missing)):
-                return True, ""
+                return True, "", ""
             if not done and relay_on_refusal and relay is None:
                 # tâche 544 : le petit contrôleur local refusait en boucle une demande déjà satisfaite (en exigeant un
                 # déploiement jamais demandé) ; à partir du second refus, le relais distant tranche une fois
@@ -526,20 +614,16 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                 first = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
                 if first.partition(":")[0] in LOCAL and (confirm := registry.remote_relay("fast")):
                     try:
-                        confirm_raw = await asyncio.wait_for(
-                            registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                              purpose="verify", model=confirm, on_delta=on_delta),
-                            VERIFY_DEADLINE,
-                        )
+                        confirm_raw = await asyncio.wait_for(ask(confirm), allowed)
                         cdone, cmissing = read_verdict(confirm_raw)
-                        cmissing = cmissing[:600]
+                        cmissing = cmissing[:1200]
                         if (cdone or reconnect_only(history, answer, cmissing) or user_only(cmissing)
                                 or nothing_asked(objective, cmissing)):
-                            return True, ""
-                        return False, cmissing
+                            return True, "", confirm_raw if cdone else ""
+                        return False, cmissing, confirm_raw
                     except Exception as e:
                         log.info("vérification de confirmation impossible (%s) : %s", confirm, e)
-            return done, missing
+            return done, missing, raw
         except TimeoutError:
             # qwen3.5-9b local (rôle fast) réfléchissait au-delà du délai à chaque vérification : aucun verdict en trois
             # jours, 15 tâches sur 20 « sans confirmation » (tâches 400 à 403). Le modèle local trop lent passe en fin
@@ -548,7 +632,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             now_t = time.time()
             slow = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
             if attempt or slow.partition(":")[0] not in LOCAL:
-                log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
+                log.info("vérification abandonnée : pas de réponse en %d s", allowed)
                 break
             registry.stalled[slow] = now_t + STALL_PENALTY
             # Si model_fallbacks est réglé sur un modèle local, chain("fast") n'a aucun modèle distant : on relaie alors
@@ -559,11 +643,11 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             if not relay:
                 log.info("vérification abandonnée : aucun autre modèle disponible après %s", slow)
                 break
-            log.info("vérification : %s sans réponse en %d s, relais vers %s", slow, VERIFY_DEADLINE, relay)
-            deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
+            log.info("vérification : %s sans réponse en %d s, relais vers %s", slow, allowed, relay)
+            deadline = asyncio.get_running_loop().time() + allowed
         except Exception as e:  # réponse tronquée ou illisible : un nouvel essai, puis on ne bloque jamais l'utilisateur
             log.info("vérification impossible (essai %d) : %s", attempt + 1, e)
-    return None, ""  # pas de verdict : la réponse est rendue, la tâche reste « non confirmée »
+    return None, "", ""  # pas de verdict : la réponse est rendue, la tâche reste « non confirmée »
 
 
 def run_messages(run_id: int) -> list[dict]:
@@ -572,13 +656,33 @@ def run_messages(run_id: int) -> list[dict]:
 
 
 # ---------------------------------------------------------------------- compaction
-def elide(history: list[dict], keep_last: int = 8) -> bool:
+ELIDED = "elague-"
+
+
+def keep_elided(root: Path):
+    """Range le texte retiré du contexte dans .sorties et rend son chemin : l'agent peut le relire avec file_read."""
+    def keep(content: str) -> str:
+        path = root / ".sorties" / f"{ELIDED}{hashlib.sha256(content.encode()).hexdigest()[:12]}.txt"
+        try:
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            return f".sorties/{path.name}"
+        except OSError as e:
+            log.info("résultat élagué non conservé : %s", e)
+            return ""
+    return keep
+
+
+def elide(history: list[dict], keep_last: int = 8, keep=None) -> bool:
     changed = False
     for m in history[:-keep_last]:
         if m["role"] == "tool":
             c = m.get("content") or ""
             if len(c) > 1500:
-                m["content"] = c[:700] + "\n[… résultat élagué pour économiser le contexte]"
+                path = keep(c) if keep else ""
+                m["content"] = c[:700] + "\n[… résultat élagué pour économiser le contexte" + (
+                    f" ; texte complet : file_read path=\"{path}\"]" if path else "]")
                 changed = True
         changed = drop_images(m) or changed
     return changed
@@ -599,6 +703,20 @@ async def summarize(msgs: list[dict], user_id: int, on_delta=None) -> str:
               "demandes, décisions, informations obtenues (noms, dates, adresses, identifiants de rendez-vous, liens, fichiers), "
               "actions réussies, actions échouées et pourquoi, ce qui reste à faire. Sois factuel et dense (max 400 mots).\n\n" + body)
     return await registry.complete(prompt, role="fast", max_tokens=1500, user_id=user_id, purpose="compaction", on_delta=on_delta)
+
+
+LOCAL_TRIES = 2  # échecs de suite avant de confier une routine au modèle d'escalade
+LOCAL_RETRY = 7 * 86400  # puis nouvel essai du modèle local, au cas où la routine ou ses compétences auraient changé
+
+
+def too_hard_for(schedule_id: int | None, ref: str) -> bool:
+    """Cette routine a-t-elle dépassé ce modèle local à ses derniers essais ? (escalade nécessaire, ou objectif manqué)"""
+    if not schedule_id:
+        return False
+    last = db.all("SELECT status, state, created_at FROM runs WHERE json_extract(state, '$.schedule_id') = ? AND json_extract(state, '$.local_start') = ? "
+                  "AND status IN ('done', 'unverified', 'error') ORDER BY id DESC LIMIT ?", (schedule_id, ref, LOCAL_TRIES))
+    return (len(last) == LOCAL_TRIES and last[0]["created_at"] > now() - LOCAL_RETRY
+            and all(r["status"] != "done" or json.loads(r["state"]).get("escalated") for r in last))
 
 
 # ---------------------------------------------------------------------- boucle
@@ -673,6 +791,19 @@ class AgentLoop:
         await self.emit("status", {"status": "running"})
 
     # ---------------------------------------------------------------- outils
+    async def keep_start(self, calls: list[dict]) -> None:
+        """Avant le premier outil qui touche aux fichiers : copie de l'état de départ, pour pouvoir rejouer la tâche si
+        elle échoue (ely/selfdev/journal.py)."""
+        if self.selfdev or self.state.get("kept") or settings.replay or not {c["name"] for c in calls} & {"run_python", "run_shell", "file_write"}:
+            return
+        from ..selfdev import journal
+
+        self.save_state(kept=True)  # une seule copie, même si elle échoue
+        try:
+            await asyncio.to_thread(journal.keep_start, self.run_id, settings.user_dir(self.user["id"]) / "files")
+        except Exception as e:
+            log.info("état de départ non gardé : %s", e)
+
     async def run_tool(self, ctx: ToolContext, tc: dict, fail_counts: dict, blocked: set[str] = frozenset()) -> dict:
         t = TOOLS.get(tc["name"])
         label = t.label if t else tc["name"]
@@ -789,7 +920,7 @@ class AgentLoop:
         limit = min(settings.context_soft_limit, int(ctx_len * 0.6))
         if not force and estimate_tokens(history) < limit:
             return
-        elide(history)
+        elide(history, keep=keep_elided(settings.user_dir(self.user["id"]) / "files"))
         if not force and estimate_tokens(history) < limit * 0.8:
             return
         if not force and time.monotonic() < self.compact_retry_after:
@@ -850,11 +981,16 @@ class AgentLoop:
         model = self.conv.get("model") or None
         await self.emit("status", {"status": "running"})
         await self.honor_request(objective)
-        # Routine planifiée sur un petit modèle local : son premier tour était un faux accusé de réception
-        # (« c'est noté, je l'exécuterai demain »), relancé puis escaladé à chaque fois, deux minutes perdues par routine.
-        if objective.startswith("[Tâche planifiée") and registry.resolve("strong") \
-                and (model or registry.resolve("main") or "").partition(":")[0] in LOCAL:
-            await self.escalate("tâche planifiée sur un modèle local : modèle d'escalade dès le départ")
+        # Routine : le modèle local commence, l'escalade prend le relais si le contrôleur refuse. Un petit modèle répondait
+        # « c'est noté, je l'exécuterai demain » à chaque fois : une routine qui le dépasse part sur le modèle d'escalade.
+        ref = model or registry.resolve("main") or ""
+        if objective.startswith("[Tâche planifiée") and ref.partition(":")[0] in LOCAL and "local_start" not in self.state \
+                and registry.resolve("strong"):
+            if too_hard_for(self.state.get("schedule_id"), ref):
+                self.save_state(local_start="")
+                await self.escalate("routine que le modèle local n'a pas su mener seul les dernières fois")
+            else:
+                self.save_state(local_start=ref)
 
         steps = int(self.run_row["steps"] or 0)
         rejections = int(self.state.get("rejections", 0))
@@ -921,6 +1057,7 @@ class AgentLoop:
                 if msg.get("tool_calls"):
                     steps += 1
                     blocked = uncertain_calls(history)
+                    await self.keep_start(msg["tool_calls"])
                     results = await asyncio.gather(*(self.run_tool(ctx, tc, fail_counts, blocked) for tc in msg["tool_calls"]))
                     history.extend(results)
                     successes += sum(1 for r in results if not r.get("is_error"))
@@ -932,10 +1069,22 @@ class AgentLoop:
 
             answer = msg["content"]
             final = "done"
-            if not TRIVIAL.match(objective.strip()):
+            if not TRIVIAL.match(objective.strip()) or evidence.CLAIM.search(answer or "") or PROMISE.search(answer or ""):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
-                done, missing = await verify(objective, run_messages(self.run_id), answer, user["id"], today_text(user),
-                                             memories_section(system[1]), relay_on_refusal=rejections >= 1, on_delta=self.on_progress)
+                messages = run_messages(self.run_id)
+                checks = checker.for_task(user, messages)
+
+                async def on_check(name: str) -> None:
+                    await self.emit("status", {"status": "running", "detail": "Vérification sur pièces…"})
+
+                done, missing = await verify(
+                    objective, messages, answer, user["id"], today_text(user), memories_section(system[1]),
+                    relay_on_refusal=rejections >= 1, on_delta=self.on_progress,
+                    before=evidence.load_before(self.conv_id, self.run_id),
+                    shown=(self.state.get("channel") or self.conv.get("channel") or "web") not in evidence.ONLY_FINAL,
+                    checks=checks, on_check=on_check)
+                if checks and checks.used:
+                    self.save_state(checked=(self.state.get("checked") or [])[-20:] + checks.used)
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"
@@ -1164,7 +1313,7 @@ async def run_subagent(parent: ToolContext, task: str, context: str, idx: int, m
             if res.images:
                 m["images"] = res.images
             history.append(m)
-        elide(history, keep_last=6)
+        elide(history, keep_last=6, keep=keep_elided(ctx.workspace))
     # tâche 410 : le sous-agent Outlook a épuisé ses étapes sans jamais écrire de texte, 5 min 30 pour un rapport vide ;
     # il rend donc ce qu'il a constaté, comme l'agent principal à sa propre limite
     history.append({"role": "user", "kind": "control", "content": "[Limite d'étapes atteinte] N'appelle plus d'outil. Rends "

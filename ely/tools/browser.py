@@ -94,9 +94,12 @@ ELEMENT_INFO_JS = """e => {
   const submit = !!e.form && (e.type === 'submit' || e.type === 'image');
   const editable = e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' &&
     !['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'range', 'color'].includes(e.type));
-  return {tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', editable,
-          label: (e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || '')
-                 .replace(/\\s+/g, ' ').trim().slice(0, 80),
+  const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
+  const own = clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title'));
+  // case sans nom (Gmail) : le texte de sa ligne dit ce qu'elle sélectionne
+  const row = own && own !== 'on' ? null : (e.labels && e.labels[0]) || e.closest('tr, li, [role=row], [role=option], label');
+  return {tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || (e.type === 'checkbox' ? 'checkbox' : ''), editable,
+          label: (row ? clean(row.innerText) || own : own).slice(0, 80),
           href: e.tagName === 'A' ? e.href : '',
           form_action: submit ? e.form.action : '', form_method: submit ? (e.form.method || 'get').toUpperCase() : ''};
 }"""

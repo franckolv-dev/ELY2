@@ -1,4 +1,4 @@
-"""Planificateur : tâches programmées, rappels d'agenda, auto-amélioration quotidienne."""
+"""Planificateur : tâches programmées, rappels d'agenda, apprentissage de nuit et revue hebdomadaire."""
 from __future__ import annotations
 
 import asyncio
@@ -110,24 +110,56 @@ async def calendar_reminders() -> None:
             db.update("events", "id = ?", (e["id"],), reminded=1)
 
 
-async def daily_self_improvement() -> None:
+WEEKLY = """Revue hebdomadaire : cherche ce qui, dans le programme d'Ely, fait échouer plusieurs tâches, et corrige la cause.
+
+1. Lis ely_metrics (days=28) : causes relevées chaque nuit, méthodes apprises, résultats du banc, effet des modifications
+   passées. Lis aussi, avec ely_journal, trois tâches réussies prises au hasard : une réussite annoncée peut être fausse.
+2. Le code est réservé aux défauts de structure : une même cause (familles code, contexte ou outil) relevée dans au moins
+   3 tâches, sur 2 jours différents. Une faute de méthode se règle par les méthodes apprises la nuit, pas par le code ; une
+   faute isolée du modèle ne se corrige pas.
+3. Cherche la cause commune avant d'écrire : quelle information manquait, où s'est-elle perdue ? N'ajoute ni règle pour un
+   seul cas, ni expression régulière sur les mots d'une réponse ; préfère retirer ou remplacer une règle existante.
+4. Deux propositions au plus. Pour chacune : ely_bench avant et après sur un cas concerné s'il en existe un, ely_test, puis
+   ely_deploy avec « cause » (intitulé exact du rapport). Une modification passée sans effet : propose de la retirer.
+5. Ne modifie pas les leçons (ely_guidelines) pour un cas isolé : elles pèsent sur toutes les tâches.
+« Rien à changer cette semaine » est un résultat complet et satisfaisant : dis-le, avec les chiffres qui le montrent.
+Termine par un compte rendu court : ce qui progresse, ce qui recule, ce qui est proposé et le chiffre attendu."""
+
+learning: asyncio.Task | None = None
+
+
+async def self_improvement() -> None:
+    """Chaque nuit, Ely apprend de ses échecs sans toucher à son code ; une fois par semaine, elle revoit l'ensemble et
+    peut proposer une correction de structure (ely/selfdev/journal.py). À côté du planificateur : aucune routine n'attend."""
+    global learning
     if not db.get_setting("selfdev_auto", False):  # éteinte tant que l'administrateur ne l'allume pas
         return
     local = dt.datetime.now(ZoneInfo(settings.timezone))
-    hour = int(db.get_setting("selfdev_hour", 4))
     today = local.strftime("%Y-%m-%d")
-    if local.hour != hour or db.get_setting("selfdev_last_day", "") == today:
+    if local.hour != int(db.get_setting("selfdev_hour", 4)) or db.get_setting("selfdev_last_day", "") == today:
+        return
+    if learning and not learning.done():
         return
     db.set_setting("selfdev_last_day", today)
-    recent = db.val("SELECT COUNT(*) FROM runs WHERE created_at > ? AND status != 'running'", (time.time() - 86400,))
-    if not recent:
-        return
-    admin = db.one("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")
-    if admin:
-        from .selfdev.tools import start_session
+    weekly = local.weekday() == int(db.get_setting("selfdev_weekday", 6))
+    learning = asyncio.get_running_loop().create_task(_learn(weekly))
 
-        start_session(get_user(admin["id"]), "Session quotidienne : analyse les tâches des dernières 24 h (ely_metrics days=1) "
-                                              "et applique les améliorations les plus utiles.")
+
+async def _learn(weekly: bool) -> None:
+    from .selfdev import journal
+
+    try:
+        await journal.night()
+        if not weekly or not db.val("SELECT COUNT(*) FROM runs WHERE created_at > ? AND status != 'running'", (time.time() - 7 * 86400,)):
+            return
+        await journal.score_bench()
+        admin = db.one("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")
+        if admin:
+            from .selfdev.tools import start_session
+
+            start_session(get_user(admin["id"]), WEEKLY)
+    except Exception:
+        log.exception("apprentissage de la nuit")
 
 
 async def prune_improvement_branches() -> None:
@@ -136,6 +168,7 @@ async def prune_improvement_branches() -> None:
     if db.get_setting("branches_pruned_day", "") == today:
         return
     db.set_setting("branches_pruned_day", today)
+    await asyncio.to_thread(prune_elided)
     from .selfdev.github import prune_merged_backups
 
     if gone := await prune_merged_backups():
@@ -167,6 +200,16 @@ async def daily_backup() -> None:
     from .backup import daily
 
     await daily()
+
+
+def prune_elided(days: int = 14) -> int:
+    """Résultats retirés du contexte et rangés pour relecture : inutiles une fois la tâche loin derrière."""
+    from .agent.loop import ELIDED
+
+    old = [p for p in (settings.data_dir / "users").glob(f"*/files/.sorties/{ELIDED}*.txt") if p.stat().st_mtime < time.time() - days * 86400]
+    for p in old:
+        p.unlink(missing_ok=True)
+    return len(old)
 
 
 def _without_image_data(m: dict) -> bool:
@@ -211,7 +254,7 @@ async def prune_old_images() -> int:
 async def scheduler_loop() -> None:
     tick = 0
     while True:
-        for job in (run_due_schedules, calendar_reminders, daily_self_improvement, daily_backup, prune_improvement_branches,
+        for job in (run_due_schedules, calendar_reminders, self_improvement, daily_backup, prune_improvement_branches,
                     memory_tidy):
             try:
                 await job()

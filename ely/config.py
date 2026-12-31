@@ -100,6 +100,9 @@ class Settings:
     max_verify_retries: int = field(default_factory=lambda: _int("ELY_MAX_VERIFY_RETRIES", 6))
     context_soft_limit: int = field(default_factory=lambda: _int("ELY_CONTEXT_SOFT_LIMIT", 90_000))
 
+    # E-mails, téléphones, IBAN… remplacés par des alias dans ce qui part vers un modèle distant (ely/llm/mask.py)
+    mask_identifiers: bool = field(default_factory=lambda: _bool("ELY_MASK_IDENTIFIERS", False))
+
     # Recherche web
     searxng_url: str = field(default_factory=lambda: _env("SEARXNG_URL").rstrip("/"))
     tavily_api_key: str = field(default_factory=lambda: _env("TAVILY_API_KEY"))
@@ -115,6 +118,7 @@ class Settings:
 
     # Exécution de code
     allow_code: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE", True))
+    replay: bool = field(default_factory=lambda: _bool("ELY_REPLAY", False))  # processus de rejeu (ely/selfdev/replay.py)
     # Python et terminal pour les comptes non administrateurs : ils tournent sur la machine, avec ses droits
     allow_code_for_all: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE_FOR_ALL", False))
     # Hôtes du réseau local ouverts au compte administrateur (virgules), et dossiers du Mac lisibles par ses outils de

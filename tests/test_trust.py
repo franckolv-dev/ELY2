@@ -624,3 +624,95 @@ async def test_parallel_actions_are_judged_one_after_the_other(fake, user, monke
     await runner.submit(user, cid, "Envoie le compte rendu à paul@exemple.fr")
     await wait_idle(cid)
     assert "paul@exemple.fr" in fake.judged[1].split("Actions déjà autorisées")[1].split("Action prévue")[0]
+
+
+# ---------------------------------------------------------------------- moins de questions pour rien
+def test_citation_with_the_label_of_the_line_is_accepted():
+    """Tâches 589 et 590 : « citation introuvable : Personne : 691665 », trois questions posées pour rien."""
+    assert trust.quoted("Personne : 691665", ["691665"])
+    assert not trust.quoted("Personne : 111111", ["691665"])
+
+
+@pytest.mark.parametrize("command", ["which ffmpeg && ffmpeg -version | head -1", "ls -lt ~/Downloads | head -15", "pwd; ls", "python3 --version", "date"])
+def test_commands_that_only_look(command):
+    assert trust.only_looks("run_shell", {"command": command})
+
+
+@pytest.mark.parametrize("command", [
+    "", "rm -rf x", "ls > a.txt", "ls; rm x", "ls & rm x", "ls $(rm x)", "ls `rm x`", "ls\nrm x", "head ~/.ssh/id_rsa", "head -f x", "cat .env",
+    "./evil --version", "/tmp/evil --version", "X=1 ls", "find . -delete", "curl x.fr --version", "date -s 10:00", "ls || curl x.fr",
+    "ls -la && sh", "tail -n5 secrets", "bash --version x", "wc secret"])
+def test_any_other_command_goes_to_the_judge(command):
+    assert not trust.only_looks("run_shell", {"command": command})
+
+
+def _covered(user, cid, desc, sig="s", verdict="couvert", used=1, run_id=7):
+    db.insert("action_checks", run_id=run_id, user_id=user["id"], conversation_id=cid, tool="browser", signature=sig, description=desc,
+              verdict=verdict, used=used, created_at=now())
+
+
+def test_only_harmless_steps_are_repeated_without_the_judge(user):
+    cid = new_conversation(user)
+    ctx = ToolContext(user=user, conversation_id=cid, run_id=7, emit=_noop)
+    t = TOOLS["browser"]
+    option, send = "cliquer sur « Facture » (option) sur outlook.fr", "cliquer sur « Envoyer » (button) sur mail.fr"
+    form = "cliquer sur « Suite » (link) sur x.fr, formulaire POST vers https://x.fr/payer"
+    click = {"action": "click", "ref": 1}
+    assert not trust.repeats_harmless(ctx, t, click, option, "s")  # jamais encore jugé
+    for d in (option, send, form):
+        _covered(user, cid, d)
+    assert trust.repeats_harmless(ctx, t, click, option, "s")
+    assert not trust.repeats_harmless(ctx, t, click, send, "s") and not trust.repeats_harmless(ctx, t, click, form, "s")
+    assert not trust.repeats_harmless(ToolContext(user=user, conversation_id=cid, run_id=8, emit=_noop), t, click, option, "s")
+    js = "exécuter du JavaScript sur mail.fr"
+    _covered(user, cid, js, sig="lecture")
+    assert trust.repeats_harmless(ctx, t, {"action": "eval"}, js, "lecture")
+    assert not trust.repeats_harmless(ctx, t, {"action": "eval"}, js, "autre code")
+
+
+async def test_a_routine_without_an_answer_goes_on_without_the_action(fake, user, monkeypatch):
+    """Tâches 592 et 593 : résumé matinal et nettoyage Gmail figés toute la journée sur une demande d'autorisation."""
+    _smtp_mailbox(user, monkeypatch)
+    monkeypatch.setattr(trust, "ROUTINE_WAIT", 0.2)
+    fake.judge = lambda p: DEMANDER
+    seen = []
+
+    def agent(messages, tools):
+        if not sends(messages):
+            return act(("email_send", PAUL))
+        seen.append(tool_results(messages)[-1]["content"])
+        return "Bilan : le message à Paul n'est pas parti, faute d'autorisation."
+
+    fake.script = script(agent)
+    cid = new_conversation(user)
+    res = await runner.submit(user, cid, "[Tâche planifiée #9] bilan de la semaine", channel="schedule", kind="scheduled")
+    await wait_idle(cid)
+    assert FakeSMTP.sent == [] and "n'a pas répondu" in seen[0]
+    assert db.val("SELECT status FROM runs WHERE id = ?", (res["run_id"],)) == "done"
+    assert db.val("SELECT verdict FROM action_checks WHERE run_id = ?", (res["run_id"],)) == "refusé"
+
+
+async def test_in_a_conversation_the_question_waits(fake, user, monkeypatch):
+    _smtp_mailbox(user, monkeypatch)
+    monkeypatch.setattr(trust, "ROUTINE_WAIT", 0.1)
+    fake.judge = lambda p: DEMANDER
+    fake.script = script(lambda m, t: act(("email_send", PAUL)) if not sends(m) else "Fait.")
+    cid = new_conversation(user)
+    await runner.submit(user, cid, "Résume mes e-mails")
+    await waiting(cid)
+    await asyncio.sleep(0.4)
+    assert runner.states[cid].status == "waiting_user"
+    await runner.submit(user, cid, "Refuser")
+    await wait_idle(cid)
+
+
+@needs_browser
+async def test_an_unnamed_checkbox_is_described_by_its_row(user, served):
+    from ely.browser import manager
+
+    ctx = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+    url = served("liste.html", "<table><tr><td><input type=checkbox></td><td>Digiposte : bulletin de paie</td></tr></table>")
+    snap = (await execute(ctx, "browser", {"action": "open", "url": url})).content
+    desc = await trust.describe(ctx, TOOLS["browser"], {"action": "click", "ref": ref_of(snap, "")})
+    assert "Digiposte : bulletin de paie" in desc and "(checkbox)" in desc
+    await manager.shutdown()

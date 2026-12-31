@@ -12,6 +12,29 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Un contrôleur qui voit et qui vérifie
+- **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
+  au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.
+- **Il dit tout en une fois.** Un bilan de routine déjà envoyé n'est relancé qu'une fois au plus : plus de compléments en
+  série sur Telegram.
+- **Il vérifie par lui-même, en lecture seule** : recompter un dossier, rouvrir un fichier, refaire un total, relire
+  l'agenda ou l'e-mail concerné. Sur Mac, ses calculs tournent dans un bac à sable sans réseau ni écriture.
+
+### Apprendre de ses échecs, sans rustine
+- **La nuit, Ely ne touche plus à son code.** Elle relève les tâches qui ont mal tourné, en cherche la cause et en tire, s'il
+  y a lieu, une méthode générale qui complète une compétence existante.
+- **Une méthode doit faire ses preuves** : tâche de fichiers rejouée cinq fois sans puis cinq fois avec, dans une copie
+  isolée ; routine comparée sur cinq exécutions. Il faut au moins deux réussites de plus. Les tâches impossibles à rejouer
+  attendent votre avis (Réglages → Auto-amélioration → Méthodes apprises).
+- **Un banc d'essai qui grandit** avec les échecs rejouables (20 au plus), dans `data/banc`, jamais dans le dépôt.
+- **Une revue par semaine** (dimanche par défaut) rejoue ce banc et peut proposer deux corrections de code au plus, seulement
+  pour une cause relevée dans trois tâches sur deux jours : le serveur le vérifie. « Rien à changer » est un bon résultat.
+  L'effet de chaque correction sur la cause visée est ensuite mesuré.
+
+### Routines
+- **Le modèle local commence les routines** au lieu de les confier d'office au modèle d'escalade. Celui-ci prend le relais
+  si le contrôleur refuse ; après deux fois de suite, il garde la routine une semaine, puis le modèle local réessaie.
+
 ### Mots de passe du coffre
 - **Un modèle ne peut plus relire un mot de passe.** Après la saisie dans une page, il suffisait de relire le champ pour
   l'obtenir en clair ; il restait ensuite dans l'historique et partait chez le fournisseur du modèle. Les mots de passe
@@ -24,6 +47,27 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   d'une réponse n'étant pas connue d'avance, l'écriture n'a pas de pourcentage.
 
 ### Contrôleur d'objectif
+- **« C'est fait » doit être prouvé.** Le contrôleur nomme désormais l'outil qui prouve chaque action annoncée, et le
+  serveur vérifie que cet outil a vraiment réussi, quel que soit le verdict. Sans modèle : une action annoncée alors
+  qu'aucun outil n'a agi relance la tâche une fois ; répétée, elle finit « non confirmée », jamais « terminée ».
+- **Fin de deux refus à tort.** Le contrôleur ne recevait que la dernière phrase d'Ely et la seule tâche en cours. Il voit
+  maintenant les messages déjà affichés pendant la tâche (sauf sur Telegram et dans les routines, où seule la dernière
+  réponse est envoyée) et ce qui a été dit et fait dans les échanges précédents.
+- **« Ok, envoie-le » est contrôlé.** Un message commençant par une politesse échappait à tout contrôle.
+- **Le contrôleur dit à qui revient ce qui manque** (agent, personne ou rien), au lieu de le laisser deviner dans sa phrase.
+  Les anciennes règles sur la phrase ne servent plus qu'avec un modèle qui ne donne pas ce champ.
+
+### Moins de demandes d'autorisation
+- **Trois questions sur vingt-quatre venaient d'une citation mal relue** (« Personne : 691665 ») : corrigé.
+- **Naviguer ne demande plus rien** quand cela sert la demande : ouvrir, revenir, sélectionner, se connecter à un site de la
+  tâche, même une seconde fois. Envoyer, payer, publier, réserver, créer ou supprimer reste contrôlé, chaque fois.
+- **Commandes qui ne font que regarder** (`which`, `ls`, `--version`…) : plus de question.
+- **Une routine ne reste plus figée** : sans réponse en 30 minutes, elle continue sans l'action et le signale.
+- Une case à cocher sans nom est décrite par sa ligne.
+
+### Contexte et confidentialité
+- **Un résultat retiré du contexte se relit** : Ely laisse le chemin du texte complet (gardé 14 jours).
+- **Alias pour les identifiants directs** envoyés aux modèles distants (`ELY_MASK_IDENTIFIERS=true`, éteint par défaut).
 - **Fin des bonnes réponses refusées à cause d'un résultat coupé.** Le contrôleur ne voyait que 350 caractères de l'agenda
   ou des souvenirs et déclarait inventé un rendez-vous situé plus loin, d'où une relance et une escalade inutiles. Il en
   voit 1 000, comme pour les pages, et toute coupure lui est signalée.
@@ -31,7 +75,7 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 ### Qwen 4 en local et lecture des sites
 - **llama.cpp devient un fournisseur local** (`LLAMACPP_BASE_URL`, lancement par `scripts/qwen4.sh`) : Qwen4-35B-A3B tient
   sur un Mac de 32 Go, sa table n-gram restant sur le SSD. Ely lit le contexte réellement chargé et reconnaît son
-  message de contexte dépassé, pour condenser l'historique. Les routines partent toujours sur le modèle d'escalade.
+  message de contexte dépassé, pour condenser l'historique. Les routines aussi commencent en local.
 - **Sitemaps lus correctement.** `web_fetch` collait la date de modification à l'adresse, et les modèles annonçaient un
   sitemap cassé. Il signale aussi les données structurées d'une page (JSON-LD), jusque-là invisibles.
 

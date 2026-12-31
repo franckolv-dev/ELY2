@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from conftest import call, last_user_text, new_conversation, wait_idle
 
@@ -670,38 +671,46 @@ async def test_scheduled_task_without_any_action_is_not_accepted_when_controller
     assert used[0] == "agent" and set(used[1:]) == {"fort"}, used
 
 
-async def test_scheduled_task_on_a_local_main_model_starts_on_the_strong_one(fake, user, monkeypatch):
-    """Routine sur un petit modèle local : son premier tour était un faux accusé de réception (« c'est noté, je
-    l'exécuterai demain »), relancé puis escaladé à chaque fois, deux minutes perdues par routine. Elle démarre
-    directement sur le modèle d'escalade ; une conversation ordinaire reste sur le modèle principal."""
+async def test_a_routine_starts_on_the_local_model_and_moves_up_only_when_needed(fake, user, monkeypatch):
+    """Routine sur un modèle local : il commence. Refusé par le contrôleur, il passe la main ; deux fois de suite, la routine
+    part directement sur le modèle d'escalade (un petit modèle répondait « c'est noté » chaque jour), avant un nouvel
+    essai une semaine plus tard."""
     from ely.agent import loop
 
     with_strong_model(fake)
     monkeypatch.setattr(loop, "LOCAL", ("fake",))
+    sid = db.insert("schedules", user_id=user["id"], instruction="agenda", cron="0 9 * * *", created_at=time.time())
+    lazy = {"on": False}
 
     def agent(messages, tools):
+        if lazy["on"] and not any(m.get("role") == "user" and "Contrôle" in str(m["content"]) for m in messages):
+            return "C'est noté, je surveillerai ton agenda."
         if not tool_results(messages):
             return call("calendar_list", start="2030-05-06", end="2030-05-07")
         return "Agenda consulté : aucun événement."
 
     fake.script, used = routed(agent)
-    q = runner.subscribe(user["id"])
-    try:
+
+    async def routine():
+        used.clear()
         cid = new_conversation(user)
-        await runner.submit(user, cid, "[Tâche planifiée #4] Surveille mon agenda", kind="scheduled")
+        await runner.submit(user, cid, f"[Tâche planifiée #{sid}] Surveille mon agenda", kind="scheduled", channel="schedule", state={"schedule_id": sid})
         await wait_idle(cid)
-        assert used == ["fort", "fort"], used
-        assert any("tâche planifiée sur un modèle local" in r for r in model_notices(q))
-        cid2 = new_conversation(user)
-        await runner.submit(user, cid2, "Qu'ai-je à l'agenda le 6 mai 2030 ?")
-        await wait_idle(cid2)
-    finally:
-        runner.unsubscribe(user["id"], q)
-    assert used[2:] == ["agent", "agent"], used
+        return list(used)
+
+    assert await routine() == ["agent", "agent"]  # réussie par le modèle local seul
+    lazy["on"] = True
+    for _ in range(2):
+        assert await routine() == ["agent", "fort", "fort"]
+    assert set(await routine()) == {"fort"}
+    db.run("UPDATE runs SET created_at = created_at - 8 * 86400 WHERE json_extract(state, '$.schedule_id') = ?", (sid,))
+    lazy["on"] = False
+    assert await routine() == ["agent", "agent"]
+    assert await routine() == ["agent", "agent"]  # une réussite lui rend la routine
 
 
 async def test_subagents_follow_the_escalated_model_and_blank_templates_are_flagged(fake, user, monkeypatch):
-    """Routine escaladée sur le modèle fort : ses sous-agents (delegate) tournaient quand même sur le petit modèle
+    """Tâche escaladée sur le modèle fort : ses sous-agents (delegate) tournaient quand même sur le petit modèle
     local et rendaient un gabarit vide (« [Nom du Modèle A] ») que l'agent principal prenait pour un rapport. Les
     sous-agents suivent le modèle de la tâche, et un rapport aux valeurs en blanc est signalé comme non constaté ;
     dans une conversation ordinaire, les sous-agents restent sur le modèle principal."""
@@ -709,6 +718,7 @@ async def test_subagents_follow_the_escalated_model_and_blank_templates_are_flag
 
     with_strong_model(fake)
     monkeypatch.setattr(loop, "LOCAL", ("fake",))
+    monkeypatch.setattr(loop, "too_hard_for", lambda *a: True)
 
     def agent(messages, tools):
         if "Ta sous-tâche" in last_user_text(messages[:1]):
@@ -1276,7 +1286,8 @@ def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
 
     # Les autres lectures navigateur gardent leur plafond : pas de gros transfert au contrôleur.
     history[0]["tool_calls"][0]["arguments"]["action"] = "snapshot"
-    assert "'url': 'https://mail.google.com" not in loop.action_log(history)
+    history[1]["content"] = f"{EXTERNAL_START.format(name='browser')}\n{result * 20}\n{EXTERNAL_END}"
+    assert len(loop.action_log(history)) < 1300
 
 
 async def test_progress_of_a_local_model_reaches_the_page_even_during_the_check(fake, user, monkeypatch):
@@ -1332,7 +1343,8 @@ def test_action_log_marks_cut_results():
     from ely.agent import loop
 
     log = loop.action_log(_agenda(12))
-    assert "2026-12-10 09:00" not in log
+    assert "2026-01-10 09:00" in log and "2026-12-10 09:00" in log  # le début et la fin
+    assert "2026-07-10 09:00" not in log
     assert "[… coupé" in log
 
 
