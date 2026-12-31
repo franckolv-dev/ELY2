@@ -27,7 +27,7 @@ uv pip install --python .venv/bin/python -e ".[modele]"
 
 Quatre pièges rencontrés le 08/09/2026, déjà réglés par `pyproject.toml`
 et `run.sh` : torch et torchaudio s'installent à part de `coqui-tts` ;
-`transformers` doit rester en 4.55 à 4.x (la 5 casse XTTS) ; torch ≥ 2.9
+`transformers` 5 demande `coqui-tts` 0.29 ou plus (les versions d’avant cassent avec) ; torch ≥ 2.9
 exige l'extra `codec` ; torchcodec ne trouve les bibliothèques FFmpeg de
 Homebrew que si `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` est posé.
 

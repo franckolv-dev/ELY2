@@ -35,6 +35,10 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 - **Le modèle local commence les routines** au lieu de les confier d'office au modèle d'escalade. Celui-ci prend le relais
   si le contrôleur refuse ; après deux fois de suite, il garde la routine une semaine, puis le modèle local réessaie.
 
+### Voix locale (XTTS)
+- **Transformers 5 et coqui-tts 0.29** : corrige une faille de Transformers (GHSA-p9cj-vqc4-6qf6), sans perte de qualité
+  ni de vitesse à l’essai. Installation existante : `uv sync --frozen --extra modele` dans `voice/xtts`.
+
 ### Mots de passe du coffre
 - **Un modèle ne peut plus relire un mot de passe.** Après la saisie dans une page, il suffisait de relire le champ pour
   l'obtenir en clair ; il restait ensuite dans l'historique et partait chez le fournisseur du modèle. Les mots de passe

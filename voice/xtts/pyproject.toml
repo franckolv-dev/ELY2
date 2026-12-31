@@ -15,10 +15,10 @@ dependencies = [
 # Le modèle lui-même. Séparé : les tests du service n'en ont pas besoin, et
 # torch pèse plus de deux gigaoctets. Voir README.md pour l'ordre d'installation.
 modele = [
-    "coqui-tts[codec]>=0.27",
+    "coqui-tts[codec]>=0.29",
     "torch>=2.9",
     "torchaudio>=2.9",
-    "transformers>=4.55,<5",
+    "transformers>=5.25",
 ]
 dev = ["pytest>=8", "httpx>=0.27"]
 
