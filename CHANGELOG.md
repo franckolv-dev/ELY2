@@ -15,6 +15,8 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 ### Un contrôleur qui voit et qui vérifie
 - **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
   au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.
+- **Il dit tout en une fois.** Un bilan de routine déjà envoyé n'est relancé qu'une fois au plus : plus de compléments en
+  série sur Telegram.
 - **Il vérifie par lui-même, en lecture seule** : recompter un dossier, rouvrir un fichier, refaire un total, relire
   l'agenda ou l'e-mail concerné. Sur Mac, ses calculs tournent dans un bac à sable sans réseau ni écriture.
 

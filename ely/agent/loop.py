@@ -559,7 +559,8 @@ Règles :
   prix est satisfaite par des prix constatés sur les pages marchandes avec leurs sources, sans passer par le panier.
 - Une consigne explicite « compte rendu interne uniquement ; ne pas appeler notify/Telegram » prime sur toute habitude
   de notifier les tâches planifiées : ne réclame jamais notify pour ce bilan sans preuve d'une urgence visée par la demande.
-- Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi. Ne pas redemander une preuve
+- Compte rendu déjà envoyé (résultat notify confirmé) : ne pas exiger un nouvel envoi, et ne pas refuser pour un détail de
+  forme (titre, signature, intitulé d'une section) : seul un manque de fond justifie alors une relance. Ne pas redemander une preuve
   que les résultats d'outils contiennent déjà ; un document déjà présent là où il doit être n'a pas à être ajouté.
 - Les souvenirs connus de l'agent listés ci-dessus (si présents) font foi pour savoir qu'un identifiant, un document ou
   une période a déjà été traité lors d'une tâche précédente : ne demande pas de le revérifier si la demande ne l'exige pas
@@ -578,7 +579,7 @@ si aucun ne la prouve. Lire, chercher, calculer ou rédiger dans la réponse n'e
 Si « done » est false, « reste_a » dit qui peut faire ce qui manque : "agent" (il a encore un moyen d'agir), "personne"
 (seule la personne le peut, et l'agent le lui a dit) ou "rien" (rien ne manque vraiment).
 
-Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)", "reste_a": "agent", "personne" ou "rien", "actions": [{{"annonce": "ce qui est annoncé comme fait", "outil": "nom de l'outil"}}]}}"""
+Réponds uniquement en JSON : {{"done": true ou false, "missing": "TOUT ce qui manque, en une seule fois, et comment y arriver (bref)", "reste_a": "agent", "personne" ou "rien", "actions": [{{"annonce": "ce qui est annoncé comme fait", "outil": "nom de l'outil"}}]}}"""
     allowed = VERIFY_DEADLINE * 3 if checks else VERIFY_DEADLINE  # recompter prend plusieurs allers-retours
 
     def ask(model: str | None):
@@ -592,12 +593,17 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             left = deadline - asyncio.get_running_loop().time()
             raw = await asyncio.wait_for(ask(relay), max(left, 0.01))
             done, missing = read_verdict(raw)
-            missing = missing[:600]
+            missing = missing[:1200]
             left_to = remaining_for(raw)
+            if not done and relaunched_since_notify(history):
+                # bilan déjà livré, puis déjà complété : trois manques signalés un par un faisaient trois messages Telegram de
+                # plus (résumé du 31/12). L'écart reste noté comme un refus, pour l'analyse de la nuit.
+                log.info("contrôleur : bilan livré et complété, pas de nouvelle relance : %s", missing[:300])
+                return True, "", ""
             if not done and left_to in ("personne", "rien"):
                 log.info("contrôleur : refus sans suite pour l'agent (%s) : %s", left_to, missing[:200])
                 return True, "", ""
-            if not done and left_to != "agent" and (reconnect_only(history, answer, missing) or user_only(missing) or relaunched_since_notify(history)
+            if not done and left_to != "agent" and (reconnect_only(history, answer, missing) or user_only(missing)
                              or nothing_asked(objective, missing) or forbidden_notification_only(objective, answer, missing)):
                 return True, "", ""
             if not done and relay_on_refusal and relay is None:
@@ -610,7 +616,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                     try:
                         confirm_raw = await asyncio.wait_for(ask(confirm), allowed)
                         cdone, cmissing = read_verdict(confirm_raw)
-                        cmissing = cmissing[:600]
+                        cmissing = cmissing[:1200]
                         if (cdone or reconnect_only(history, answer, cmissing) or user_only(cmissing)
                                 or nothing_asked(objective, cmissing)):
                             return True, "", confirm_raw if cdone else ""

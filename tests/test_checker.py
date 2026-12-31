@@ -112,3 +112,15 @@ def test_without_sandbox_the_controller_never_runs_code(user, monkeypatch):
     assert "calculer" not in {s["name"] for s in checker.for_task(user, did("run_python")).schemas()}
     with pytest.raises(RuntimeError):
         sandbox.wrap([sys.executable], [])
+
+
+async def test_a_delivered_report_is_completed_once_not_again_and_again(fake, user):
+    """Résumé matinal du 31/12 : trois manques signalés l'un après l'autre, trois compléments envoyés sur Telegram."""
+    fake.script = lambda **k: json.dumps({"done": False, "missing": "il manque la note de caractère", "reste_a": "agent"})
+    history = did("notify", content="Telegram : confirmé")
+    ask = ("[Tâche planifiée #1] Résumé du matin, via notify", history, "Résumé envoyé.", user["id"])
+    done, missing = await loop.verify(*ask)
+    assert done is False and "note de caractère" in missing
+    history.append({"role": "user", "kind": "control", "content": loop.rejection_note(missing, history)})
+    history += did("notify", content="Telegram : confirmé", id_="c2")
+    assert (await loop.verify(*ask))[0] is True
