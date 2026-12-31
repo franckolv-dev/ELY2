@@ -279,7 +279,9 @@ To understand a failure, the session reads back the full course of past tasks (r
 controller refusals): "work out why you failed to order on that site" is enough.
 
 It's **recursive**: the improvement process (`ely/selfdev/`) is itself part of the code Ely can improve.
-A session runs every night at 4 am if there was any activity (can be turned off). The administrator can start one
+Every night (Settings → Self-improvement, off by default), Ely reviews her failures, looks for their cause and draws
+methods from them, kept only if they clearly do better when put to the test; her code is left alone. Once a week, a
+review may propose a code change for a cause that keeps coming back. The administrator can start one
 by hand (Settings → Self-improvement), or simply ask in the chat: "improve yourself to…". These sessions use their
 own model (Settings → Models → Self-improvement; automatic: the escalation model).
 

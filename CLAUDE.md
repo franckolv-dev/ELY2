@@ -19,12 +19,15 @@ l'interface est bilingue (français vouvoyé / anglais) : tout texte affiché pa
 - Garder la liste d'outils courte et les descriptions concises (coût en tokens à chaque tour)
 - Format de message canonique : voir l'en-tête de `ely/llm/base.py`
 - Auto-amélioration : `ely/selfdev/` (plugins à chaud dans `data/plugins/`, modifications du code via worktree + tests + `ely.sh`) ; chaque amélioration publiée garde une copie locale `ely-improvement/<sha>`, supprimée chaque jour une fois sa PR fusionnée (`prune_merged_backups`)
+- Contrôleur : `ely/agent/checker.py` (vérification en lecture seule), `ely/sandbox.py` (code sans réseau ni écriture, macOS seulement)
+- Apprentissage : `ely/selfdev/journal.py` (la nuit : échecs, causes, méthodes éprouvées ; aucune modification du code) et `ely/selfdev/replay.py` (rejeu d'une tâche dans un autre processus, modèles relayés, aucune clé transmise) ; revue hebdomadaire : `scheduler.WEEKLY`, limites vérifiées par `selfdev/tools.weekly_refusal`
 - Claude par l'Agent SDK : `ely/llm/claude_agent.py` (SDK facultatif, extra `claude`) ; une session d'auto-amélioration dont le modèle est `claude:…` est confiée entière à Claude (`AgentLoop.run_with_claude`, mission dans `selfdev/tools.py` : outils natifs gardés par `claude_guard`, outils d'Ely par MCP, redémarrage différé ; quota épuisé en pleine mission → compte rendu markdown puis mission relancée sans Claude, `relaunch_without_claude`) ; identifiants : jeton `CLAUDE_CODE_OAUTH_TOKEN` (forfait) prioritaire sur `ANTHROPIC_API_KEY` (facturée au token), Claude pris d'office seulement avec le jeton ; consommation dans la table `usage` (`claude:…` = mission par le SDK, `anthropic:…` = API directe, `input_tokens` compte le cache)
 - `.env` : relu par « Actualiser les modèles » (`config.reload_env`) et, pour Claude, dès qu'il change (`reload_if_changed`) ; une variable de l'environnement du shell passe avant le `.env`
 - Serveurs MCP : `data/mcp.json`, `ely/mcp_client.py` (aucune clé d'Ely transmise, outils réservés à l'admin sauf `shared`, commande introuvable refusée à l'ajout)
 - Contrôle des actions : `ely/trust.py`, appelé par `execute` avant chaque outil qui agit ; un juge (rôle strong, sinon main, sans repli, 45 s) ne lit que les mots de la personne et doit les citer, le serveur vérifie la citation, sinon Ely demande (sous-agents et missions refusent) ; verdicts et accords à usage unique dans `action_checks` ; tests : marqueur `trust`, contrôle contourné dans les autres tests
 
 ## Règles
+- Une correction vise la cause commune à plusieurs tâches, jamais les mots d'un seul cas : pas de nouvelle expression régulière sur le texte d'une réponse.
 - Toute correction s'accompagne d'un test de comportement (pas de test qui lit le code source).
 - Ne jamais rejouer automatiquement une action dont le résultat est incertain (voir `LOST` dans loop.py).
 - Vouvoiement de rigueur (interface, Ely, messages du serveur) ; tutoiement seulement si la personne le demande (`auth.tv`, réglage `address`).

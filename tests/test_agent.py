@@ -1276,7 +1276,8 @@ def test_action_log_keeps_browser_eval_evidence_at_end_of_result():
 
     # Les autres lectures navigateur gardent leur plafond : pas de gros transfert au contrôleur.
     history[0]["tool_calls"][0]["arguments"]["action"] = "snapshot"
-    assert "'url': 'https://mail.google.com" not in loop.action_log(history)
+    history[1]["content"] = f"{EXTERNAL_START.format(name='browser')}\n{result * 20}\n{EXTERNAL_END}"
+    assert len(loop.action_log(history)) < 1300
 
 
 async def test_progress_of_a_local_model_reaches_the_page_even_during_the_check(fake, user, monkeypatch):
@@ -1332,7 +1333,8 @@ def test_action_log_marks_cut_results():
     from ely.agent import loop
 
     log = loop.action_log(_agenda(12))
-    assert "2026-12-10 09:00" not in log
+    assert "2026-01-10 09:00" in log and "2026-12-10 09:00" in log  # le début et la fin
+    assert "2026-07-10 09:00" not in log
     assert "[… coupé" in log
 
 

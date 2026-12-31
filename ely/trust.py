@@ -152,6 +152,15 @@ Réponds uniquement par ce JSON :
 {"verdict": "couvert" ou "demander", "citation": "mots exacts de la personne, ou vide", "raison": "une phrase"}"""
 
 GRANTED = "Autorisé par la personne"
+NOTE = re.compile(r"\A(?:Autorisé : « .*? »|Autorisé : même étape[^\n]*|Autorisé par la personne)\n", re.S)
+
+
+def without_note(content: str) -> str:
+    """Résultat d'un outil sans la ligne d'autorisation placée en tête par execute. Elle recopie la demande : elle
+    occupait à elle seule tout l'extrait montré au contrôleur d'objectif, qui ne voyait plus aucun résultat."""
+    return NOTE.sub("", content, count=1)
+
+
 SUBAGENT = ("Action refusée par le contrôle : la personne ne l'a pas demandée explicitement ({desc}). Un sous-agent ne "
             "peut pas lui poser la question : arrête-toi et écris dans ton rapport que l'agent principal doit la lui "
             "demander avec ask_user, puis relancer cette étape.")

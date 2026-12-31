@@ -290,8 +290,9 @@ Pour comprendre un échec, la session relit le déroulé complet des tâches pas
 refus du contrôleur) : « analyse pourquoi tu as échoué à commander sur tel site » suffit.
 
 C'est **récursif** : le processus d'amélioration (`ely/selfdev/`) fait lui-même partie du code qu'Ely peut améliorer.
-Une session peut tourner chaque nuit s'il y a eu de l'activité (Réglages → Auto-amélioration, éteinte par défaut) :
-elle ne fait que proposer. L'administrateur peut en lancer une à
+Chaque nuit (Réglages → Auto-amélioration, éteint par défaut), Ely relève ses échecs, en cherche la cause et en tire des
+méthodes, gardées seulement si elles réussissent nettement mieux à l'épreuve ; elle ne touche pas à son code. Une fois par
+semaine, une revue peut proposer une correction du code pour une cause qui se répète. L'administrateur peut en lancer une à
 la main (Réglages → Auto-amélioration), ou simplement demander dans le chat : « améliore-toi pour… ». Ces sessions
 utilisent leur propre modèle (Réglages → Modèles → Auto-amélioration ; automatique : le modèle d'escalade).
 

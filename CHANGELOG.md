@@ -12,6 +12,23 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Un contrôleur qui voit et qui vérifie
+- **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
+  au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.
+- **Il vérifie par lui-même, en lecture seule** : recompter un dossier, rouvrir un fichier, refaire un total, relire
+  l'agenda ou l'e-mail concerné. Sur Mac, ses calculs tournent dans un bac à sable sans réseau ni écriture.
+
+### Apprendre de ses échecs, sans rustine
+- **La nuit, Ely ne touche plus à son code.** Elle relève les tâches qui ont mal tourné, en cherche la cause et en tire, s'il
+  y a lieu, une méthode générale qui complète une compétence existante.
+- **Une méthode doit faire ses preuves** : tâche de fichiers rejouée cinq fois sans puis cinq fois avec, dans une copie
+  isolée ; routine comparée sur cinq exécutions. Il faut au moins deux réussites de plus. Les tâches impossibles à rejouer
+  attendent votre avis (Réglages → Auto-amélioration → Méthodes apprises).
+- **Un banc d'essai qui grandit** avec les échecs rejouables (20 au plus), dans `data/banc`, jamais dans le dépôt.
+- **Une revue par semaine** (dimanche par défaut) rejoue ce banc et peut proposer deux corrections de code au plus, seulement
+  pour une cause relevée dans trois tâches sur deux jours : le serveur le vérifie. « Rien à changer » est un bon résultat.
+  L'effet de chaque correction sur la cause visée est ensuite mesuré.
+
 ### Mots de passe du coffre
 - **Un modèle ne peut plus relire un mot de passe.** Après la saisie dans une page, il suffisait de relire le champ pour
   l'obtenir en clair ; il restait ensuite dans l'historique et partait chez le fournisseur du modèle. Les mots de passe

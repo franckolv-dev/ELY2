@@ -242,7 +242,7 @@ def delete_skill(user_id: int, sid: int, admin: bool = False) -> bool:
     return bool(db.run("DELETE FROM skills WHERE id = ? AND user_id = ?", (sid, user_id)))
 
 
-def relevant_skills(user_id: int, query: str, k: int = 2) -> list[dict]:
+def relevant_skills(user_id: int, query: str, k: int = 2, count: bool = True) -> list[dict]:
     q = fts_query(query)
     if not q:
         return []
@@ -257,7 +257,7 @@ def relevant_skills(user_id: int, query: str, k: int = 2) -> list[dict]:
         return sum(2.0 if w[:5] in head else (0.5 if w[:5] in body else 0) for w in words)
 
     rows = sorted((r for r in rows if score(r) >= 2.0), key=score, reverse=True)[:k]  # correspondances franches
-    if rows:
+    if rows and count:
         db.run(f"UPDATE skills SET uses = uses + 1 WHERE id IN ({','.join('?' * len(rows))})", [r["id"] for r in rows])
     return rows
 

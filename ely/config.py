@@ -118,6 +118,7 @@ class Settings:
 
     # Exécution de code
     allow_code: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE", True))
+    replay: bool = field(default_factory=lambda: _bool("ELY_REPLAY", False))  # processus de rejeu (ely/selfdev/replay.py)
     # Python et terminal pour les comptes non administrateurs : ils tournent sur la machine, avec ses droits
     allow_code_for_all: bool = field(default_factory=lambda: _bool("ELY_ALLOW_CODE_FOR_ALL", False))
     # Hôtes du réseau local ouverts au compte administrateur (virgules), et dossiers du Mac lisibles par ses outils de

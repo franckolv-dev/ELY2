@@ -31,7 +31,7 @@ from ..llm import LLMError, claude_agent, parse_json_loose, registry
 from ..llm.base import LLMResponse, estimate_tokens, message_text
 from ..llm.registry import LOCAL, STALL_PENALTY
 from ..tools import EXTERNAL_END, EXTERNAL_START, SECRET_ARGS, TOOLS, UNCERTAIN, ToolContext, ToolResult, execute, tools_for
-from . import evidence
+from . import checker, evidence
 from .prompts import STABLE, dynamic_block, today_text
 from .runner import ConvState, Runner, public_message, save_message
 
@@ -154,17 +154,29 @@ def uncertain_calls(history: list[dict]) -> set[str]:
 
 def _excerpt(text: str, limit: int) -> str:
     """Début d'un résultat, coupure signalée : sans elle, le contrôleur prenait l'absence d'une information pour une erreur."""
-    return text if len(text) <= limit else f"{text[:limit]} [… coupé, {len(text) - limit} car. non montrés]"
+    if len(text) <= limit:
+        return text
+    # la fin compte autant que le début : un script affiche ses totaux en dernier
+    tail = limit * 2 // 5
+    return f"{text[:limit - tail]} [… coupé, {len(text) - limit} car. non montrés] {text[-tail:]}"
 
 
-def action_log(history: list[dict], limit_chars: int = 12000) -> str:
-    """Journal pour le contrôleur. L'en-tête externe est retiré pour que le corps d'un e-mail ou d'une page reste
-    visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 », trois refus en boucle).
+CODE_TOOLS = ("run_python", "run_shell")  # leur sortie est la seule preuve d'un calcul ou d'un rangement
+
+
+def _shown(name: str, untrusted: bool, effects: bool) -> int:
+    """Longueur de l'extrait montré au contrôleur."""
+    return 3000 if name in CODE_TOOLS else 1000 if untrusted or not effects else 600
+
+
+def action_log(history: list[dict], limit_chars: int = 16000) -> str:
+    """Journal pour le contrôleur. L'en-tête externe et la ligne d'autorisation sont retirés : le corps d'un e-mail, d'une
+    page ou la sortie d'un script reste visible (tâche 441 : un mail Digiposte était coupé juste avant « Periode 202610 »,
+    trois refus en boucle ; banc du 31/12 : trois scripts dont le contrôleur ne voyait pas un caractère de résultat).
     Les autres lectures (agenda, souvenirs…) ont droit au même extrait que les pages : la réponse s'appuie dessus
     (tâche 584 : agenda coupé à 350 car. juste avant le rendez-vous annoncé, bonne réponse refusée).
-    Tâche longue : les lectures de contenu tiers sont abrégées (les 8 dernières gardent 350 car. utiles) pour
-    préserver le début du journal (bilan notify, mises à la corbeille)."""
-    lines: list[tuple[str, str, str]] = []  # (complet, condensé récent, abrégé ancien)
+    Tâche longue : les résultats les plus anciens sont abrégés d'abord, un par un, jusqu'à tenir dans la limite."""
+    lines: list[list[str]] = []  # versions de plus en plus courtes de chaque action
     results = {m["tool_call_id"]: m for m in history if m["role"] == "tool"}
     for m in history:
         if m["role"] == "assistant":
@@ -172,29 +184,36 @@ def action_log(history: list[dict], limit_chars: int = 12000) -> str:
                 r = results.get(tc["id"], {})
                 args = json.dumps(tc.get("arguments", {}), ensure_ascii=False)
                 status = "ÉCHEC" if r.get("is_error") else "ok"
-                content = r.get("content") if isinstance(r.get("content"), str) else ""
+                content = trust.without_note(r.get("content") if isinstance(r.get("content"), str) else "")
                 t = TOOLS.get(tc["name"])
-                if t and t.untrusted:
-                    clean = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
-                    # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
-                    # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
-                    excerpt = _excerpt(clean, 2400 if tc['name'] == 'browser' and
-                                       tc.get('arguments', {}).get('action') == 'eval' else 1000)
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {excerpt}"
-                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(clean, 350)}"
-                    short = f"- {tc['name']}({args[:120]}) → {status} : {' '.join(clean.split())[:100]}"
-                else:
-                    full = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 1000 if t and not t.effects else 350)}"
-                    medium = f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 350)}"
-                    short = ""
-                lines.append((full, medium, short))
+                untrusted = bool(t and t.untrusted)
+                if untrusted:
+                    content = content.replace(EXTERNAL_START.format(name=tc["name"]), "").replace(EXTERNAL_END, "").strip()
+                size = _shown(tc["name"], untrusted, not t or t.effects)
+                # Gmail Web eval place parfois l'URL et l'heure après les lignes visibles :
+                # 1000 caractères coupaient cette preuve avant le contrôleur (routine #5, 13/12).
+                if tc["name"] == "browser" and (tc.get("arguments") or {}).get("action") == "eval":
+                    size = 2400
+                head = f"- {tc['name']}({args[:600 if tc['name'] in CODE_TOOLS else 200]}) → {status} : "
+                versions = [head + _excerpt(content, size)]
+                if size > 1000:
+                    versions.append(f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 1000)}")
+                versions.append(f"- {tc['name']}({args[:200]}) → {status} : {_excerpt(content, 350)}")
+                versions.append(f"- {tc['name']}({args[:120]}) → {status} : " + (
+                    " ".join(content.split())[:100] if untrusted else _excerpt(content, 100)))
+                lines.append(versions)
         elif m["role"] == "user" and m.get("kind") == "control":
-            line = f"- [contrôle] {message_text(m)[:200]}"
-            lines.append((line, line, ""))
-    text = "\n".join(full for full, _, _ in lines)
-    if len(text) > limit_chars:
-        recent = len(lines) - 8
-        text = "\n".join(short if short and i < recent else medium for i, (_, medium, short) in enumerate(lines))
+            lines.append([f"- [contrôle] {message_text(m)[:200]}"])
+    size = sum(len(v[0]) + 1 for v in lines)
+    for keep in (2, 0):  # les deux dernières actions, celles qui prouvent le résultat, ne sont abrégées qu'en dernier
+        for level in range(4):
+            for v in lines[:len(lines) - keep]:
+                if size <= limit_chars:
+                    break
+                if len(v) > 1 and (level or len(v[0]) > 1200):  # d'abord les plus longues, puis toutes
+                    size -= len(v[0]) - len(v[1])
+                    v.pop(0)
+    text = "\n".join(v[0] for v in lines)
     # Les captures Gmail commencent par un long bandeau de navigation. Dans une tâche de tri
     # (run 486 : 88 appels), l'abrègement à 100 caractères effaçait le compteur et la dernière
     # page des premières recherches : le contrôleur ne voyait plus les preuves pourtant recueillies.
@@ -464,13 +483,14 @@ def remaining_for(raw: str) -> str:
 
 async def verify(objective: str, history: list[dict], answer: str, user_id: int, today: str = "",
                  memories: str = "", relay_on_refusal: bool = False,
-                 on_delta=None, before: list[dict] = (), shown: bool = False) -> tuple[bool | None, str]:
-    """`before` : tâches précédentes de la conversation ; `shown` : la personne voit aussi les messages intermédiaires.
+                 on_delta=None, before: list[dict] = (), shown: bool = False, checks=None, on_check=None) -> tuple[bool | None, str]:
+    """`before` : tâches précédentes de la conversation ; `shown` : la personne voit aussi les messages intermédiaires ;
+    `checks` : outils de lecture seule du contrôleur (ely/agent/checker.py).
     (None, "") : pas de verdict, ou une annonce restée sans preuve après une relance ; la tâche reste « non confirmée »."""
     if gap := missing_files(answer, user_id) or obvious_gap(objective, history, answer, before):
         return False, gap
     done, missing, raw = await _verdict(objective, history, answer, user_id, today, memories, relay_on_refusal, on_delta,
-                                        before, shown)
+                                        before, shown, checks, on_check)
     if not done:
         return done, missing
     if claims := evidence.unproven_actions(raw, history, before):
@@ -483,7 +503,8 @@ async def verify(objective: str, history: list[dict], answer: str, user_id: int,
 
 
 async def _verdict(objective: str, history: list[dict], answer: str, user_id: int, today: str, memories: str,
-                   relay_on_refusal: bool, on_delta, before: list[dict], shown: bool) -> tuple[bool | None, str, str]:
+                   relay_on_refusal: bool, on_delta, before: list[dict], shown: bool, checks=None,
+                   on_check=None) -> tuple[bool | None, str, str]:
     """Avis du modèle : (satisfaite, manque, réponse brute)."""
     when = f"\nNous sommes {today} : juge les dates par rapport à ce jour, pas d'après tes connaissances.\n" if today else ""
     scheduled = objective.startswith("[Tâche planifiée")
@@ -549,7 +570,7 @@ Règles :
   propose en option dans sa réponse, n'est pas un manque.
 - Ce qui a été fait dans les échanges précédents reste acquis : ne demande pas de le refaire ni de le reprouver.
 {hypothetical_rule}{schedule_rule}
-
+{checker.RULES if checks else ""}
 Dans « actions », relève chaque action que la réponse présente comme faite et qui change quelque chose (envoyé, créé,
 modifié, supprimé, mémorisé, publié, réservé…), avec le nom exact de l'outil dont le résultat ci-dessus la prouve, ou ""
 si aucun ne la prouve. Lire, chercher, calculer ou rédiger dans la réponse n'en est pas une. Aucune action : liste vide.
@@ -558,13 +579,18 @@ Si « done » est false, « reste_a » dit qui peut faire ce qui manque : "agent
 (seule la personne le peut, et l'agent le lui a dit) ou "rien" (rien ne manque vraiment).
 
 Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque et comment y arriver (1-2 phrases)", "reste_a": "agent", "personne" ou "rien", "actions": [{{"annonce": "ce qui est annoncé comme fait", "outil": "nom de l'outil"}}]}}"""
-    deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
+    allowed = VERIFY_DEADLINE * 3 if checks else VERIFY_DEADLINE  # recompter prend plusieurs allers-retours
+
+    def ask(model: str | None):
+        return checker.ask(prompt, checks, role="fast", user_id=user_id, purpose="verify", model=model, on_delta=on_delta,
+                           on_check=on_check)
+
+    deadline = asyncio.get_running_loop().time() + allowed
     relay = None
     for attempt in range(2):
         try:
             left = deadline - asyncio.get_running_loop().time()
-            raw = await asyncio.wait_for(registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                                           purpose="verify", model=relay, on_delta=on_delta), max(left, 0.01))
+            raw = await asyncio.wait_for(ask(relay), max(left, 0.01))
             done, missing = read_verdict(raw)
             missing = missing[:600]
             left_to = remaining_for(raw)
@@ -582,11 +608,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
                 first = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
                 if first.partition(":")[0] in LOCAL and (confirm := registry.remote_relay("fast")):
                     try:
-                        confirm_raw = await asyncio.wait_for(
-                            registry.complete(prompt, role="fast", max_tokens=3000, user_id=user_id,
-                                              purpose="verify", model=confirm, on_delta=on_delta),
-                            VERIFY_DEADLINE,
-                        )
+                        confirm_raw = await asyncio.wait_for(ask(confirm), allowed)
                         cdone, cmissing = read_verdict(confirm_raw)
                         cmissing = cmissing[:600]
                         if (cdone or reconnect_only(history, answer, cmissing) or user_only(cmissing)
@@ -604,7 +626,7 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             now_t = time.time()
             slow = next((r for r in chain if registry.stalled.get(r, 0) <= now_t), "")
             if attempt or slow.partition(":")[0] not in LOCAL:
-                log.info("vérification abandonnée : pas de réponse en %d s", VERIFY_DEADLINE)
+                log.info("vérification abandonnée : pas de réponse en %d s", allowed)
                 break
             registry.stalled[slow] = now_t + STALL_PENALTY
             # Si model_fallbacks est réglé sur un modèle local, chain("fast") n'a aucun modèle distant : on relaie alors
@@ -615,8 +637,8 @@ Réponds uniquement en JSON : {{"done": true ou false, "missing": "ce qui manque
             if not relay:
                 log.info("vérification abandonnée : aucun autre modèle disponible après %s", slow)
                 break
-            log.info("vérification : %s sans réponse en %d s, relais vers %s", slow, VERIFY_DEADLINE, relay)
-            deadline = asyncio.get_running_loop().time() + VERIFY_DEADLINE
+            log.info("vérification : %s sans réponse en %d s, relais vers %s", slow, allowed, relay)
+            deadline = asyncio.get_running_loop().time() + allowed
         except Exception as e:  # réponse tronquée ou illisible : un nouvel essai, puis on ne bloque jamais l'utilisateur
             log.info("vérification impossible (essai %d) : %s", attempt + 1, e)
     return None, "", ""  # pas de verdict : la réponse est rendue, la tâche reste « non confirmée »
@@ -749,6 +771,19 @@ class AgentLoop:
         await self.emit("status", {"status": "running"})
 
     # ---------------------------------------------------------------- outils
+    async def keep_start(self, calls: list[dict]) -> None:
+        """Avant le premier outil qui touche aux fichiers : copie de l'état de départ, pour pouvoir rejouer la tâche si
+        elle échoue (ely/selfdev/journal.py)."""
+        if self.selfdev or self.state.get("kept") or settings.replay or not {c["name"] for c in calls} & {"run_python", "run_shell", "file_write"}:
+            return
+        from ..selfdev import journal
+
+        self.save_state(kept=True)  # une seule copie, même si elle échoue
+        try:
+            await asyncio.to_thread(journal.keep_start, self.run_id, settings.user_dir(self.user["id"]) / "files")
+        except Exception as e:
+            log.info("état de départ non gardé : %s", e)
+
     async def run_tool(self, ctx: ToolContext, tc: dict, fail_counts: dict, blocked: set[str] = frozenset()) -> dict:
         t = TOOLS.get(tc["name"])
         label = t.label if t else tc["name"]
@@ -997,6 +1032,7 @@ class AgentLoop:
                 if msg.get("tool_calls"):
                     steps += 1
                     blocked = uncertain_calls(history)
+                    await self.keep_start(msg["tool_calls"])
                     results = await asyncio.gather(*(self.run_tool(ctx, tc, fail_counts, blocked) for tc in msg["tool_calls"]))
                     history.extend(results)
                     successes += sum(1 for r in results if not r.get("is_error"))
@@ -1010,11 +1046,20 @@ class AgentLoop:
             final = "done"
             if not TRIVIAL.match(objective.strip()) or evidence.CLAIM.search(answer or "") or PROMISE.search(answer or ""):
                 await self.emit("status", {"status": "running", "detail": "Vérification de l'objectif…"})
+                messages = run_messages(self.run_id)
+                checks = checker.for_task(user, messages)
+
+                async def on_check(name: str) -> None:
+                    await self.emit("status", {"status": "running", "detail": "Vérification sur pièces…"})
+
                 done, missing = await verify(
-                    objective, run_messages(self.run_id), answer, user["id"], today_text(user), memories_section(system[1]),
+                    objective, messages, answer, user["id"], today_text(user), memories_section(system[1]),
                     relay_on_refusal=rejections >= 1, on_delta=self.on_progress,
                     before=evidence.load_before(self.conv_id, self.run_id),
-                    shown=(self.state.get("channel") or self.conv.get("channel") or "web") not in evidence.ONLY_FINAL)
+                    shown=(self.state.get("channel") or self.conv.get("channel") or "web") not in evidence.ONLY_FINAL,
+                    checks=checks, on_check=on_check)
+                if checks and checks.used:
+                    self.save_state(checked=(self.state.get("checked") or [])[-20:] + checks.used)
                 await self.emit("verify", {"done": done, "missing": missing})
                 if done is None:
                     final = "unverified"
