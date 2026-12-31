@@ -716,3 +716,56 @@ async def test_an_unnamed_checkbox_is_described_by_its_row(user, served):
     desc = await trust.describe(ctx, TOOLS["browser"], {"action": "click", "ref": ref_of(snap, "")})
     assert "Digiposte : bulletin de paie" in desc and "(checkbox)" in desc
     await manager.shutdown()
+
+
+# ---------------------------------------------------------------------- gestes sans conséquence
+WELCOME = "cliquer sur « OK » (button) sur docs.google.com, dans la fenêtre « Bienvenue dans l'éditeur Office Vous pouvez maintenant utiliser " \
+          "Docs, Sheets et Slides pour modifier et partager vos fichiers Office OK Visite guidée »"
+
+
+@pytest.mark.parametrize("description,ok", [
+    (WELCOME, True),
+    ("cliquer sur « Plus tard » (button) sur x.fr", True),
+    ("cliquer sur « Autres actions » (button) sur drive.google.com", True),
+    ("valider « Pandore » dans le champ « Rechercher dans Drive » sur drive.google.com", True),
+    ("cliquer sur « OK » (button) sur x.fr", False),  # sans sa fenêtre, « OK » peut tout accepter
+    ("cliquer sur «  » (checkbox) sur mail.google.com", False),
+    ("cliquer sur « OK » (button) sur x.fr, dans la fenêtre « Supprimer ce dossier ? OK Annuler »", False),
+    ("cliquer sur « OK » (button) sur x.fr, dans la fenêtre « Presque fini. Le débit de 49 € sera immédiat. OK »", False),
+    ("cliquer sur « Suivant » (button) sur x.fr, dans la fenêtre « L'application aura accès à vos contacts »", False),
+    ("cliquer sur « Envoyer » (button) sur mail.google.com", False),
+    ("cliquer sur « Partager » (button) sur docs.google.com", False),
+    ("cliquer sur « Suite » (button) sur x.fr, formulaire POST vers https://x.fr/panier", False),
+    ("exécuter du JavaScript sur x.fr", False)])
+def test_what_the_judge_may_call_harmless(description, ok):
+    """Capture du 31/12 : une question pour fermer « Bienvenue dans l'éditeur Office »."""
+    assert trust.may_be_harmless(TOOLS["browser"], description) is ok
+    assert not trust.may_be_harmless(TOOLS["email_send"], description)
+
+
+async def test_a_harmless_step_runs_without_a_question_but_never_a_mail(fake, user, monkeypatch):
+    fake.judge = lambda prompt: {"verdict": "anodin", "citation": "", "raison": "message d'accueil"}
+    ctx = ToolContext(user=user, conversation_id=1, run_id=1, emit=_noop)
+    words = trust.Words("Personne : retrouve mon livre", ["retrouve mon livre"])
+    v = await trust.judge(ctx, TOOLS["browser"], {}, WELCOME, words)
+    assert v.covered and not v.citation
+    assert not (await trust.judge(ctx, TOOLS["email_send"], PAUL, "envoyer un e-mail à paul@exemple.fr", words)).covered
+    assert trust.without_note(f"{trust.HARMLESS}\nPage ouverte") == "Page ouverte"
+
+
+@needs_browser
+async def test_the_judge_sees_the_window_and_the_field(user, served):
+    from ely.browser import manager
+
+    ctx = ToolContext(user=user, conversation_id=new_conversation(user), run_id=0, emit=_noop)
+    b = TOOLS["browser"]
+    snap = (await execute(ctx, "browser", {"action": "open", "url": served("fenetre.html", """<html><body>
+      <div role="dialog"><h2>Renommer</h2><input id="n" aria-label="Nouveau nom" value="ancien"><button>OK</button></div>
+      <input type="password" aria-label="Code secret"><script>document.getElementById('n').focus()</script></body></html>""")})).content
+    assert "dans la fenêtre « Renommer" in await trust.describe(ctx, b, {"action": "click", "ref": ref_of(snap, "OK")})
+    typed = await trust.describe(ctx, b, {"action": "type", "ref": ref_of(snap, "Nouveau nom"), "text": "Le gène de Pandore", "submit": True})
+    assert typed.startswith("valider « Le gène de Pandore » dans le champ « Nouveau nom »") and "Renommer" in typed
+    assert "valider « ancien » dans le champ « Nouveau nom »" in await trust.describe(ctx, b, {"action": "press", "key": "Enter"})
+    secret = await trust.describe(ctx, b, {"action": "type", "ref": ref_of(snap, "Code secret"), "text": "hunter2", "submit": True})
+    assert "hunter2" not in secret and "••••" in secret
+    await manager.shutdown()

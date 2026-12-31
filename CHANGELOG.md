@@ -31,6 +31,14 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   pour une cause relevée dans trois tâches sur deux jours : le serveur le vérifie. « Rien à changer » est un bon résultat.
   L'effet de chaque correction sur la cause visée est ensuite mesuré.
 
+### Autorisation des actions
+- **Plus de question pour un geste sans conséquence** : fermer un message d'accueil, ouvrir un menu, chercher, afficher. Le
+  juge voit désormais le texte de la fenêtre où se trouve le bouton, et le champ qu'Ely valide. Un bouton qui engage
+  (supprimer, envoyer, partager, payer, accepter…) exige toujours vos mots ou votre accord ; le serveur le vérifie.
+- **Une routine demandée n'est plus bloquée faute de preuve.** Le juge exigeait la preuve des vérifications préalables d'Ely,
+  qu'il ne peut pas voir : mettre 15 publicités à la corbeille attendait une réponse. Il juge si l'action est demandée ;
+  ce qui ne se rattrape pas (envoi, paiement, suppression définitive) reste soumis aux conditions posées.
+
 ### Routines
 - **Le modèle local commence les routines** au lieu de les confier d'office au modèle d'escalade. Celui-ci prend le relais
   si le contrôleur refuse ; après deux fois de suite, il garde la routine une semaine, puis le modèle local réessaie.
