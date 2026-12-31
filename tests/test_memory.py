@@ -62,6 +62,32 @@ async def test_a_routine_report_teaches_nothing(fake, user):
     assert contents(user["id"]) == {"Aucune facture n'a été trouvée dans la boîte ce midi."}
 
 
+async def test_learner_keeps_no_belief_about_vault_tokens(fake, user):
+    """Tâche 588 : « •••• » pris pour un échec du coffre devenait un souvenir faux ; les vrais faits restent retenus."""
+    from ely.agent.runner import save_message
+    from ely.memory.learner import learn_from_run
+
+    prompts = []
+    useful = "Franck utilise Digiposte pour ses bulletins de paie, avec une double authentification."
+
+    def learner(model, system, messages, tools):
+        prompts.append(last_user_text(messages))
+        return json.dumps({"profile": None, "skill": None, "facts": [
+            "Saisir le jeton « [coffre:Digiposte] » dans un champ ne déclenche pas la résolution du coffre.",
+            "Le jeton [Coffre:Digiposte] doit être remplacé par la valeur réelle.", useful]})
+
+    fake.script = learner
+    cid = new_conversation(user)
+    rid = db.insert("runs", conversation_id=cid, user_id=user["id"], status="done", objective="Accès Digiposte",
+                    state=json.dumps({"channel": "web"}), created_at=now(), updated_at=now())
+    for m in ({"role": "user", "content": "Vérifie que tu peux accéder à Digiposte."},
+              {"role": "assistant", "content": "Mot de passe saisi, le site demande maintenant le code à six chiffres. " * 3}):
+        save_message(cid, rid, m)
+    await learn_from_run(user, cid, rid)
+    assert contents(user["id"]) == {useful}
+    assert "de passe masqué exprès" in prompts[0]
+
+
 async def test_learner_gives_local_reasoning_models_enough_output_budget(fake, user, monkeypatch):
     """En 24 h (24/12), qwen3.5-9b et qwen3.6-35b-a3b-mlx ont atteint 2500/2500 tokens en tâche mémoire puis basculé
     sur ChatGPT (4017 tokens de sortie sur la même entrée)."""
