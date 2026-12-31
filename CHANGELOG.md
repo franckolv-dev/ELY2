@@ -29,6 +29,10 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
   pour une cause relevée dans trois tâches sur deux jours : le serveur le vérifie. « Rien à changer » est un bon résultat.
   L'effet de chaque correction sur la cause visée est ensuite mesuré.
 
+### Routines
+- **Le modèle local commence les routines** au lieu de les confier d'office au modèle d'escalade. Celui-ci prend le relais
+  si le contrôleur refuse ; après deux fois de suite, il garde la routine une semaine, puis le modèle local réessaie.
+
 ### Mots de passe du coffre
 - **Un modèle ne peut plus relire un mot de passe.** Après la saisie dans une page, il suffisait de relire le champ pour
   l'obtenir en clair ; il restait ensuite dans l'historique et partait chez le fournisseur du modèle. Les mots de passe
@@ -69,7 +73,7 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 ### Qwen 4 en local et lecture des sites
 - **llama.cpp devient un fournisseur local** (`LLAMACPP_BASE_URL`, lancement par `scripts/qwen4.sh`) : Qwen4-35B-A3B tient
   sur un Mac de 32 Go, sa table n-gram restant sur le SSD. Ely lit le contexte réellement chargé et reconnaît son
-  message de contexte dépassé, pour condenser l'historique. Les routines partent toujours sur le modèle d'escalade.
+  message de contexte dépassé, pour condenser l'historique. Les routines aussi commencent en local.
 - **Sitemaps lus correctement.** `web_fetch` collait la date de modification à l'adresse, et les modèles annonçaient un
   sitemap cassé. Il signale aussi les données structurées d'une page (JSON-LD), jusque-là invisibles.
 

@@ -699,6 +699,20 @@ async def summarize(msgs: list[dict], user_id: int, on_delta=None) -> str:
     return await registry.complete(prompt, role="fast", max_tokens=1500, user_id=user_id, purpose="compaction", on_delta=on_delta)
 
 
+LOCAL_TRIES = 2  # échecs de suite avant de confier une routine au modèle d'escalade
+LOCAL_RETRY = 7 * 86400  # puis nouvel essai du modèle local, au cas où la routine ou ses compétences auraient changé
+
+
+def too_hard_for(schedule_id: int | None, ref: str) -> bool:
+    """Cette routine a-t-elle dépassé ce modèle local à ses derniers essais ? (escalade nécessaire, ou objectif manqué)"""
+    if not schedule_id:
+        return False
+    last = db.all("SELECT status, state, created_at FROM runs WHERE json_extract(state, '$.schedule_id') = ? AND json_extract(state, '$.local_start') = ? "
+                  "AND status IN ('done', 'unverified', 'error') ORDER BY id DESC LIMIT ?", (schedule_id, ref, LOCAL_TRIES))
+    return (len(last) == LOCAL_TRIES and last[0]["created_at"] > now() - LOCAL_RETRY
+            and all(r["status"] != "done" or json.loads(r["state"]).get("escalated") for r in last))
+
+
 # ---------------------------------------------------------------------- boucle
 class AgentLoop:
     def __init__(self, runner: Runner, st: ConvState, run_id: int, user: dict) -> None:
@@ -961,11 +975,16 @@ class AgentLoop:
         model = self.conv.get("model") or None
         await self.emit("status", {"status": "running"})
         await self.honor_request(objective)
-        # Routine planifiée sur un petit modèle local : son premier tour était un faux accusé de réception
-        # (« c'est noté, je l'exécuterai demain »), relancé puis escaladé à chaque fois, deux minutes perdues par routine.
-        if objective.startswith("[Tâche planifiée") and registry.resolve("strong") \
-                and (model or registry.resolve("main") or "").partition(":")[0] in LOCAL:
-            await self.escalate("tâche planifiée sur un modèle local : modèle d'escalade dès le départ")
+        # Routine : le modèle local commence, l'escalade prend le relais si le contrôleur refuse. Un petit modèle répondait
+        # « c'est noté, je l'exécuterai demain » à chaque fois : une routine qui le dépasse part sur le modèle d'escalade.
+        ref = model or registry.resolve("main") or ""
+        if objective.startswith("[Tâche planifiée") and ref.partition(":")[0] in LOCAL and "local_start" not in self.state \
+                and registry.resolve("strong"):
+            if too_hard_for(self.state.get("schedule_id"), ref):
+                self.save_state(local_start="")
+                await self.escalate("routine que le modèle local n'a pas su mener seul les dernières fois")
+            else:
+                self.save_state(local_start=ref)
 
         steps = int(self.run_row["steps"] or 0)
         rejections = int(self.state.get("rejections", 0))

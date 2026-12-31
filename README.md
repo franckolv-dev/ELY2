@@ -25,7 +25,8 @@ The interface is bilingual (English / French, formal "vous" by default), and Ely
   in the database, MCP tools are reserved to the administrator, and file uploads are capped. See [Security](#security).
 - **Daily database backups**, plus one before each change Ely makes to its own code. See [Architecture](#architecture).
 - **Routines that actually deliver**: a scheduled task can no longer end without acting or without sending the
-  notification it promised, and on a small local model it starts directly on the escalation model.
+  notification it promised. The local model goes first; if the result is rejected the escalation model takes over, and
+  starts straight away next time if that keeps happening.
 - **Sturdier every day**: an email cut off mid-send is never sent twice, reading an email no longer marks it as read,
   Google Calendar goes beyond 100 events, and long conversations load page by page.
 - **Starts with your Mac, for real**: `./ely.sh service` now works when Ely lives in Documents, and says so if macOS

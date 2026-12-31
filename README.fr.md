@@ -24,7 +24,8 @@ Un seul processus, une seule base SQLite, zéro service à maintenir.
 - **Sauvegarde quotidienne de la base**, et une avant chaque modification qu'Ely apporte à son propre code. Voir
   [Architecture](#architecture).
 - **Des routines qui vont au bout** : une tâche planifiée ne se termine plus sans avoir agi ni envoyé la notification
-  promise, et sur un petit modèle local elle démarre directement sur le modèle d'escalade.
+  promise. Le modèle local commence ; si le résultat est refusé, le modèle d'escalade prend le relais, et d'emblée les
+  fois suivantes si cela se répète.
 - **Plus robuste au quotidien** : un e-mail coupé en plein envoi n'est jamais renvoyé en double, lire un e-mail ne le
   marque plus comme lu, Google Agenda dépasse les 100 événements, et les longues conversations se chargent par pages.
 - **Démarre vraiment avec le Mac** : `./ely.sh service` fonctionne quand Ely est rangée dans Documents, et le dit si
