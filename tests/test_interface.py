@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
 
@@ -10,6 +11,9 @@ import uvicorn
 
 from ely import auth
 from ely.api.app import create_app
+from ely.config import settings
+from ely.db import db, now
+from ely.tools import ToolContext, execute
 
 pytestmark = pytest.mark.skipif(not os.environ.get("ELY_BROWSER_EXECUTABLE"), reason="Chromium absent")
 
@@ -25,6 +29,10 @@ MAC_VOICES = """
   Object.defineProperty(speechSynthesis, "speak", { value: (u) => window.spoken.push([u.voice && u.voice.name, u.text]) });
   Object.defineProperty(speechSynthesis, "cancel", { value: () => {} });
 """
+
+
+async def _noop(*a, **k):
+    pass
 
 
 async def until(page, expr: str, timeout: float = 10) -> None:
@@ -399,4 +407,78 @@ async def test_the_progress_of_a_local_model_is_shown_and_cleared(ely_url, user,
         await until(page, f"{line} === 'Écriture : 320 tokens, 41/s'")
         send("run_end", status="done")
         await until(page, "!document.querySelector('.progress')")
+        await browser.close()
+
+
+async def test_a_prepared_post_is_shared_from_the_phone_with_its_video(ely_url, user):
+    """Instagram, TikTok : Ely prépare sans publier ; « Partager » passe la vidéo et le texte à l'application du
+    téléphone. Fichier refusé par le téléphone : il est téléchargé."""
+    from conftest import new_conversation
+    from playwright.async_api import async_playwright
+
+    cid = new_conversation(user)
+    ws = settings.user_dir(user["id"]) / "files"
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "plage.mp4").write_bytes(b"video")
+    args = {"platform": "tiktok", "text": "Une journée à la plage #ete", "image": "plage.mp4", "prepare": True}
+    r = await execute(ToolContext(user=user, conversation_id=cid, run_id=0, emit=_noop), "social_post", args)
+    assert not r.is_error and r.files == ["plage.mp4"], r.content
+    for m in ({"role": "user", "content": "Prépare mon post"},
+              {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "social_post", "arguments": args}]},
+              {"role": "tool", "tool_call_id": "c1", "name": "social_post", "content": r.content, "files": r.files}):
+        db.insert("messages", conversation_id=cid, role=m["role"], data=json.dumps(m), created_at=now())
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR", viewport={"width": 412, "height": 900})
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        await ctx.add_init_script("""
+          window.shared = []; window.refuse = ["NotAllowedError"];
+          Object.defineProperty(navigator, "canShare", { value: () => true });
+          Object.defineProperty(navigator, "share", { value: async (d) => {
+            const why = window.refuse.shift();
+            if (why) throw new DOMException("non", why);
+            window.shared.push([d.text, d.files[0].name, d.files[0].type, await d.files[0].text()]);
+          } });""")
+        page = await ctx.new_page()
+        await page.goto(f"{ely_url}/?c={cid}")
+        button = page.locator(".share-post .btn.primary")
+        await button.click()
+        await until(page, "document.querySelector('.share-post .btn.primary').textContent === 'Prêt : partager'")
+        await button.click()
+        await until(page, "window.shared.length === 1")
+        assert await page.evaluate("window.shared[0]") == [args["text"], "plage.mp4", "video/mp4", "video"]
+        await page.evaluate("window.refuse = ['NotAllowedError']")
+        async with page.expect_download() as d:
+            await button.click()
+        assert (await d.value).suggested_filename == "plage.mp4"
+        await browser.close()
+
+
+async def test_a_video_shared_from_the_phone_is_attached_to_a_new_message(ely_url, user, fake):
+    """Menu Partager d'Android : le fichier et le texte arrivent dans le composeur, rien n'est envoyé d'office."""
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR", viewport={"width": 412, "height": 900})
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        await until(page, "!!navigator.serviceWorker.controller")
+        await page.evaluate("""() => {
+          const f = document.createElement("form");
+          f.method = "POST"; f.action = "/share"; f.enctype = "multipart/form-data";
+          const text = Object.assign(document.createElement("input"), { name: "text", value: "Ajoute un titre" });
+          const file = Object.assign(document.createElement("input"), { type: "file", name: "files" });
+          const d = new DataTransfer(); d.items.add(new File(["video"], "plage.mp4", { type: "video/mp4" })); file.files = d.files;
+          f.append(text, file); document.body.append(f); f.submit();
+        }""")
+        await page.locator(".attachments .att", has_text="plage.mp4").wait_for(timeout=8000)
+        assert (await page.input_value(".composer textarea")).startswith("Ajoute un titre")
+        assert await page.evaluate("caches.has('ely-share')") is False
+        received = list((settings.user_dir(user["id"]) / "files").rglob("plage.mp4"))
+        assert [f.read_bytes() for f in received] == [b"video"]
+        assert db.val("SELECT count(*) FROM conversations WHERE user_id = ?", (user["id"],)) == 0
         await browser.close()

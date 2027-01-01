@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
@@ -162,6 +162,10 @@ def create_app() -> FastAPI:
     @app.get("/manifest.webmanifest")
     def manifest():
         return page("manifest.webmanifest", "application/manifest+json")
+
+    @app.post("/share")
+    def share_without_worker():  # normalement reçu par le service worker ; sans lui, on ouvre au moins Ely
+        return RedirectResponse("/", status_code=303)
 
     @app.get("/")
     @app.get("/share")

@@ -18,8 +18,12 @@
   ],
   "share_target": {
     "action": "/share",
-    "method": "GET",
-    "params": { "title": "title", "text": "text", "url": "url" }
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title", "text": "text", "url": "url",
+      "files": [{ "name": "files", "accept": ["image/*", "video/*", "audio/*", "application/pdf", "text/plain"] }]
+    }
   },
   "shortcuts": [
     { "name": "Nouvelle conversation", "url": "/?new=1", "icons": [{ "src": "/static/icons/icon-192.png?v=2", "sizes": "192x192" }] },
