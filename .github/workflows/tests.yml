@@ -30,6 +30,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,claude]"  # extra « claude » comme sur le Mac : tests de l'auto-amélioration par Claude
           python -m playwright install --with-deps chromium
+          sudo apt-get install -y -q ffmpeg  # montage vidéo
           git config --global user.name "Ely CI"
           git config --global user.email "ci@ely.invalid"
       - name: Tests

@@ -38,6 +38,10 @@ def read_any(path: Path, offset: int = 0, limit: int = 20000) -> tuple[str, list
     if ext in IMAGE_EXT:
         data, w, h = jpeg_for_model(path, quality=80)
         return f"Image {path.name} ({w}×{h})", [{"media_type": "image/jpeg", "data": data}]
+    from . import video
+
+    if ext in video.VIDEO_EXT and video.ready():
+        return video.overview(path)
     if ext == ".pdf":
         from pypdf import PdfReader
 
@@ -70,7 +74,7 @@ def read_any(path: Path, offset: int = 0, limit: int = 20000) -> tuple[str, list
     return chunk + more, []
 
 
-@tool("file_read", "Lit un fichier de l'espace de fichiers de l'utilisateur (texte, PDF, Word, Excel, image…).",
+@tool("file_read", "Lit un fichier de l'espace de fichiers de l'utilisateur (texte, PDF, Word, Excel, image, vidéo…).",
       {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
       ["path"], label="Lecture de fichier", icon="📖", timeout=60, untrusted=True, effects=False)
 async def file_read(ctx: ToolContext, path: str, offset: int = 0, limit: int = 20000) -> ToolResult:
