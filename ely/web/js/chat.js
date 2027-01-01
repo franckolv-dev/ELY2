@@ -85,7 +85,8 @@ function Steps({ item, running, onImage }) {
   const [expanded, setExpanded] = useState({});
   const busy = running && pending > 0;
   const isOpen = open ?? busy;
-  const files = item.calls.flatMap((c) => c.result?.files || []);
+  const posts = item.calls.filter((c) => c.call.name === "social_post" && c.call.arguments?.prepare && c.result && !c.result.is_error);
+  const files = item.calls.filter((c) => !posts.includes(c)).flatMap((c) => c.result?.files || []);
   const n = item.calls.length;
   const names = [...new Set(item.calls.map((c) => c.call.name))];
   const last = item.calls[item.calls.length - 1].call;
@@ -114,7 +115,58 @@ function Steps({ item, running, onImage }) {
     </div>
     ${files.length ? html`<div class="files">${files.map((f) => isImage(f)
       ? html`<img class="shot" src=${"/files/" + encodeURI(f)} style="max-width:280px" onClick=${() => onImage("/files/" + encodeURI(f))} />`
-      : html`<a class="file-chip" href=${"/files/" + encodeURI(f) + "?download=1"} target="_blank"><${FileTag} path=${f} /><span>${f.split("/").pop()}</span></a>`)}</div>` : null}`;
+      : html`<a class="file-chip" href=${"/files/" + encodeURI(f) + "?download=1"} target="_blank"><${FileTag} path=${f} /><span>${f.split("/").pop()}</span></a>`)}</div>` : null}
+    ${posts.map(({ call, result }) => html`<${SharePost} key=${call.id} post=${call.arguments} file=${result.files?.[0]} onImage=${onImage} />`)}`;
+}
+
+// Publication préparée : Ely ne publie rien, le menu Partager du téléphone ouvre l'application où la personne est connectée
+function SharePost({ post, file, onImage }) {
+  const [step, setStep] = useState(""); // "", "busy", "ready"
+  const loaded = useRef(null);
+  const src = file && "/files/" + encodeURI(file);
+  const text = [post.text, post.link].filter(Boolean).join("\n\n");
+  const copy = () => navigator.clipboard?.writeText(text).then(() => toast(t("common.copied")), () => {});
+
+  const save = () => { // ordinateur, ou fichier que le téléphone refuse de partager
+    if (src) Object.assign(document.createElement("a"), { href: src + "?download=1", download: "" }).click();
+    toast(t(src ? "share.saved" : "common.copied"), 6000);
+  };
+
+  async function share() {
+    navigator.clipboard?.writeText(text).catch(() => {}); // plusieurs applications ne gardent que le fichier
+    const fresh = src && !loaded.current;
+    if (!navigator.share) return save();
+    try {
+      if (fresh) {
+        setStep("busy");
+        const r = await fetch(src);
+        if (!r.ok) throw new Error(r.status);
+        const blob = await r.blob();
+        loaded.current = new File([blob], file.split("/").pop(), { type: blob.type });
+      }
+      const data = src ? { files: [loaded.current], text } : { text };
+      if (src && !navigator.canShare?.(data)) { setStep(""); return save(); }
+      await navigator.share(data);
+      setStep("");
+    } catch (e) {
+      // chargement trop long : le navigateur veut un nouveau geste de la personne
+      if (fresh && loaded.current && e.name === "NotAllowedError") return setStep("ready");
+      setStep("");
+      if (e.name !== "AbortError") save();
+    }
+  }
+
+  return html`<div class="ask-card share-post">
+    ${!file ? null : isImage(file) ? html`<img class="shot" src=${src} onClick=${() => onImage(src)} />`
+      : /\.(mp4|mov|webm|m4v)$/i.test(file) ? html`<video class="shot" src=${src} controls playsinline preload="metadata"></video>`
+      : html`<a class="file-chip" href=${src + "?download=1"}><${FileTag} path=${file} /><span>${file.split("/").pop()}</span></a>`}
+    <div class="q">${text}</div>
+    <div class="chips">
+      <button class="btn primary" disabled=${step === "busy"} onClick=${share}>${t(step === "busy" ? "share.loading" : step === "ready" ? "share.again" : "share.button")}</button>
+      <button class="btn" onClick=${copy}>${t("share.copy")}</button>
+    </div>
+    <div class="foot">${t("share.hint")}</div>
+  </div>`;
 }
 
 function UserMsg({ msg, onImage }) {
@@ -206,7 +258,7 @@ export function Thread({ messages, live, onSend, onImage, onCancel }) {
   </div>`;
 }
 
-export function Composer({ onSend, running, onCancel, prefill, autoVoice, disabled, hero, extra }) {
+export function Composer({ onSend, running, onCancel, prefill, shared, onShared, autoVoice, disabled, hero, extra }) {
   const [text, setText] = useState(prefill || "");
   const [atts, setAtts] = useState([]);
   const [busy, setBusy] = useState(0);
@@ -217,6 +269,7 @@ export function Composer({ onSend, running, onCancel, prefill, autoVoice, disabl
   const fileRef = useRef();
 
   useEffect(() => { if (prefill) { setText(prefill); setTimeout(() => ta.current?.focus(), 50); } }, [prefill]);
+  useEffect(() => { if (shared) { onShared(); addFiles(shared); } }, [shared]);
   useEffect(() => { autoGrow(); }, [text]);
   useEffect(() => { if (autoVoice) startVoice(); }, [autoVoice]);
 

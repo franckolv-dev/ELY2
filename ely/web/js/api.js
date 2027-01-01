@@ -31,6 +31,20 @@ export async function upload(file) {
   return api("/api/files/upload", { method: "POST", form });
 }
 
+// Ce que le service worker a reçu du menu Partager du téléphone, lu une seule fois
+export async function takeShared() {
+  if (!("caches" in window) || !(await caches.has("ely-share"))) return null;
+  const cache = await caches.open("ely-share");
+  const meta = await (await cache.match("/share/meta"))?.json();
+  if (!meta) return null;
+  const files = await Promise.all(meta.names.map(async (name, i) => {
+    const blob = await (await cache.match(`/share/${i}`)).blob();
+    return new File([blob], name, { type: blob.type });
+  }));
+  await caches.delete("ely-share");
+  return { text: meta.text, files };
+}
+
 export function connectEvents(onEvent, onState) {
   let es = null, timer = null, retry = 1000, closed = false;
   const open = () => {

@@ -1,6 +1,6 @@
 // Ely — application principale.
 import { html, render, useEffect, useRef, useState, useMemo } from "/static/vendor/preact-htm.js";
-import { ApiError, connectEvents, del, get, patch, post } from "/static/js/api.js";
+import { ApiError, connectEvents, del, get, patch, post, takeShared } from "/static/js/api.js";
 import { Composer, LiveBrowser, Thread } from "/static/js/chat.js";
 import { LANGS, getLang, setLang, t } from "/static/js/i18n.js";
 import { ExtensionDialog, InstallDialog, isStandalone, onPhone } from "/static/js/install.js";
@@ -12,6 +12,7 @@ import { loadRecordedVoices, speak, stopSpeaking } from "/static/js/voice.js";
 applyTheme(storedTheme(), false);
 const KBD_SEARCH = isMac ? "⌘K" : "Ctrl K";
 const params = new URLSearchParams(location.search);
+const sharing = location.pathname === "/share"; // relevé au chargement : l'adresse change avant la connexion
 
 export function modelLabel(ref, full = false) {
   const [prov, ...rest] = (ref || "").split(":");
@@ -222,6 +223,7 @@ function App() {
   const [liveOpen, setLiveOpen] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [prefill, setPrefill] = useState(null);
+  const [shared, setShared] = useState(null); // fichiers reçus du menu Partager du téléphone
   const [handsFree, setHandsFree] = useState(false);
   const [voiceTick, setVoiceTick] = useState(params.get("voice") ? 1 : 0);
   const [pwa, setPwa] = useState(null);
@@ -271,9 +273,11 @@ function App() {
     loadRecordedVoices(); // voix clonée du Mac, si son service tourne
     loadModels();
     const stop = connectEvents(onEvent);
-    if (location.pathname === "/share") {
+    if (sharing) {
       const text = [params.get("title"), params.get("text"), params.get("url")].filter(Boolean).join("\n");
-      setCur(null); setPrefill(text + "\n\n"); history.replaceState(null, "", "/");
+      setCur(null); history.replaceState(null, "", "/");
+      if (text) setPrefill(text + "\n\n");
+      takeShared().then((s) => { if (s?.text) setPrefill(s.text + "\n\n"); if (s?.files.length) setShared(s.files); });
     }
     if (params.get("settings")) {
       setSettingsTab(params.get("settings"));
@@ -480,7 +484,7 @@ function App() {
   const frame = state.frame;
   const chosen = cur ? conv?.model || "" : newModel;
   const modelProps = { models, chosen, mainRef, onModel: setModel };
-  const composer = (hero) => html`<${Composer} hero=${hero} onSend=${send} running=${running} onCancel=${cancel} prefill=${prefill} autoVoice=${voiceTick}
+  const composer = (hero) => html`<${Composer} hero=${hero} onSend=${send} running=${running} onCancel=${cancel} prefill=${prefill} shared=${shared} onShared=${() => setShared(null)} autoVoice=${voiceTick}
     extra=${html`<${ModelSelect} variant="chip" ...${modelProps} />`} />`;
 
   return html`<div class="layout">

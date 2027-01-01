@@ -12,6 +12,12 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Partager depuis le téléphone
+- **Publication prête à partager.** Pour Instagram ou TikTok, Ely affiche l'image ou la vidéo, le texte et un bouton
+  **Partager** qui ouvre l'application du téléphone, où vous êtes déjà connecté. Ely ne publie rien elle-même.
+- **Photos et vidéos vers Ely.** Le menu Partager d'Android transmet maintenant les fichiers, et plus seulement les textes et
+  les liens (200 Mo au plus par fichier).
+
 ### Un contrôleur qui voit et qui vérifie
 - **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
   au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.
