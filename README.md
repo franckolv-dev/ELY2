@@ -54,6 +54,7 @@ All the details in the [changelog](CHANGELOG.md) (in French).
 |---|---|
 | "Book me an appointment with a GP on Thursday, late afternoon" | opens Doctolib in its browser (with your session), picks the slot, books, adds the appointment and address to your calendar |
 | "Post on LinkedIn about our new catalogue, with an image" | writes the post, generates the image, publishes (API or browser), checks it is live |
+| "Add 'A day at the beach' at the start of this video and cut the last 3 seconds" | edits the video (text, cuts, effects, music; needs `ffmpeg`), checks the result, gets it ready to share to TikTok or Instagram |
 | "Tell Paul Tuesday works for me" | finds Paul's email, writes the reply, sends it from your mailbox |
 | "Add Marie Leroy, +33 6 12 34 56 78, she's my physiotherapist" | creates the contact, and remembers who Marie is |
 | "Every Monday at 8 am, give me a rundown of my week's appointments" | schedules the task and sends you the result as a notification |

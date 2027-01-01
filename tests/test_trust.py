@@ -332,7 +332,7 @@ async def test_descriptions_read_what_is_being_changed(user, tmp_path, monkeypat
 
 
 async def test_exempt_tools_never_reach_the_judge(fake, user):
-    for n in ("ask_user", "notify", "delegate", "image_generate", "remember", "skill_save", "ely_edit", "ely_deploy"):
+    for n in ("ask_user", "notify", "delegate", "image_generate", "video_edit", "remember", "skill_save", "ely_edit", "ely_deploy"):
         assert TOOLS[n].check is False, n
     cid = new_conversation(user)
     _msg(cid, {"role": "user", "content": "Préviens-moi"})

@@ -24,6 +24,13 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 - **Photos et vidéos vers Ely.** Le menu Partager d'Android transmet maintenant les fichiers, et plus seulement les textes et
   les liens (200 Mo au plus par fichier).
 
+### Monter une vidéo en le demandant
+- **Montage vidéo, pour tous les comptes.** Envoyez une vidéo et dites ce que vous voulez : textes et émojis à un moment
+  précis, coupes, ralenti, transitions, couleurs, zoom, musique, format vertical. Ely crée une nouvelle vidéo (l'originale
+  reste intacte), contrôle le résultat en images et l'affiche, prête à partager. La position GPS est retirée du fichier.
+- **Ely voit les vidéos reçues** : durée, format et planche d'images horodatées (le son n'est pas écouté).
+- Nécessite `ffmpeg` sur la machine d'Ely (`brew install ffmpeg`).
+
 ### Un contrôleur qui voit et qui vérifie
 - **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
   au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.
