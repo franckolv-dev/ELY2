@@ -22,6 +22,7 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 - La question dit en clair ce que fait le geste.
 
 ### Interface et modèles
+- **L'avancement s'affiche aussi pour un llama.cpp distant** (Colab, autre machine) : lecture en %, tokens écrits et vitesse.
 - **Conversations et tâches planifiées ont chacune leur liste** : un menu à droite de « Récents » passe de l'une à l'autre. Un
   point signale qu'un élément de la liste masquée attend votre réponse.
 - **Les images sont transmises aux modèles qui les acceptent, quel que soit leur nom** : Ely suit ce qu'annonce le serveur

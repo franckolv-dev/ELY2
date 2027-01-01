@@ -29,6 +29,7 @@ mock = FastAPI()
 
 
 @mock.post("/v1/chat/completions")
+@mock.post("/llamacpp/v1/chat/completions")
 async def openai_chat(request: Request):
     body = await request.json()
     received["openai"] = body
@@ -416,14 +417,15 @@ async def test_a_model_sees_images_when_its_server_says_so(server):
     assert p.info("muse").vision
 
 
-async def _progress(server, name):
+async def _progress(server, name, path="/v1"):
     seen = []
 
     async def on_delta(kind, data):
         if kind == "progress":
             seen.append(data)
 
-    p = OpenAICompatProvider(name, f"{server}/v1", "")
+    p = OpenAICompatProvider(name, f"{server}{path}", "")
+    await p.list_models()
     resp = await p.chat("qwen4-35b-a3b", ["s"], [{"role": "user", "content": "?"}], on_delta=on_delta)
     assert resp.text == "Voilà."
     return seen
@@ -436,6 +438,12 @@ async def test_llamacpp_tells_how_far_it_is(server):
     assert [(p["percent"], p["tokens"]) for p in seen if p["phase"] == "read"] == [(0, 2000), (50, 2000), (100, 2000)]
     written = [p for p in seen if p["phase"] == "write"]
     assert written[0] == {"phase": "write", "tokens": 1, "speed": 41} and len(written) < 5
+
+
+async def test_a_remote_llamacpp_tells_how_far_it_is(server):
+    """Serveur Colab, déclaré comme fournisseur « custom » : il s'annonce lui-même comme llama.cpp."""
+    assert {p["phase"] for p in await _progress(server, "custom", "/llamacpp/v1")} == {"read", "write"}
+    assert await _progress(server, "custom") == [] and "return_progress" not in received["openai"]
 
 
 async def test_other_providers_are_not_asked_for_progress(server):

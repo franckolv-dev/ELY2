@@ -90,6 +90,7 @@ class OpenAICompatProvider:
         self.api_key = api_key
         self.timeout = timeout
         self.models: list[ModelInfo] = []
+        self.llamacpp = name == "llamacpp"  # ou annoncé par le serveur (Colab, autre machine) : voir list_models
 
     @property
     def headers(self) -> dict:
@@ -126,6 +127,7 @@ class OpenAICompatProvider:
             r.raise_for_status()
             data = r.json()
             items = data.get("data", data.get("models", [])) if isinstance(data, dict) else data
+            self.llamacpp = self.name == "llamacpp" or any(m.get("owned_by") == "llamacpp" for m in items)
             out = []
             for m in items:
                 mid = m.get("id") or m.get("name", "")
@@ -230,7 +232,7 @@ class OpenAICompatProvider:
         if (self.name == "openai" and re.match(r"(gpt-5|o\d)", model)) or (self.name == "gemini" and re.search(r"gemini-(2\.5|[3-9])", model)):
             body["reasoning_effort"] = effort if effort in ("low", "medium", "high") else "medium"
 
-        if self.name == "llamacpp":
+        if self.llamacpp:
             body |= {"return_progress": True, "timings_per_token": True}
 
         shown = 0.0  # dernier avancement d'écriture transmis : deux par seconde suffisent
@@ -270,7 +272,7 @@ class OpenAICompatProvider:
                             raise LLMError(detail, retryable=True)
                         if (u := chunk.get("usage")) and (u.get("prompt_tokens") or u.get("completion_tokens")):
                             usage = u
-                        if on_delta and self.name == "llamacpp" and (p := progress_of(chunk)) \
+                        if on_delta and self.llamacpp and (p := progress_of(chunk)) \
                                 and (p["phase"] == "read" or time.monotonic() - shown >= 0.5):
                             shown = time.monotonic() if p["phase"] == "write" else 0.0
                             await on_delta("progress", p)
