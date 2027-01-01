@@ -94,6 +94,14 @@ async def llamacpp_models():  # réponse réelle de llama-server, champs inutile
                                         "meta": {"n_ctx": 65536, "n_ctx_train": 262144}}]}
 
 
+@mock.get("/vision/v1/models")
+async def vision_models():  # llama-server avec puis sans projecteur d'images, et un service qui n'annonce rien
+    return {"object": "list", "data": [
+        {"id": "muse", "architecture": {"input_modalities": ["text", "image", "video"], "output_modalities": ["text"]}},
+        {"id": "gemma-4-sans-projecteur", "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}},
+        {"id": "gpt-4o"}]}
+
+
 @mock.post("/v1/embeddings")
 async def embeddings(request: Request):
     body = await request.json()
@@ -399,6 +407,13 @@ async def test_llamacpp_reports_the_context_it_was_started_with(server):
     condenserait l'historique qu'après des refus."""
     p = OpenAICompatProvider("llamacpp", f"{server}/llamacpp/v1", "")
     assert [m.context for m in await p.list_models()] == [65536]
+
+
+async def test_a_model_sees_images_when_its_server_says_so(server):
+    """Modèle au nom inconnu (servi par Colab, llama.cpp…) : Ely retirait ses images alors que le serveur les accepte."""
+    p = OpenAICompatProvider("custom", f"{server}/vision/v1", "")
+    assert {m.id: m.vision for m in await p.list_models()} == {"muse": True, "gemma-4-sans-projecteur": False, "gpt-4o": True}
+    assert p.info("muse").vision
 
 
 async def _progress(server, name):

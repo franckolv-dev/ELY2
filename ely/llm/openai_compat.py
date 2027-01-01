@@ -16,6 +16,15 @@ import httpx
 from .base import DeltaCallback, LLMError, LLMResponse, ModelInfo, ToolCall, parse_tool_arguments
 
 VISION_HINTS = re.compile(r"(gpt-4o|gpt-4\.1|gpt-5|o3|o4|gemini|claude|vision|vl\b|-vl-|pixtral|llava|gemma-3|gemma-4|qwen2\.5-vl|qwen3-vl|grok-4|mistral-medium|mistral-small|kimi-k2|glm-4\.\dv|llama-4)", re.I)
+
+
+def _sees_images(m: dict, model: str) -> bool:
+    """Ce que le serveur annonce (llama.cpp, OpenRouter : architecture.input_modalities) fait foi ; sinon, d'après le nom."""
+    arch = m.get("architecture")
+    announced = arch.get("input_modalities") if isinstance(arch, dict) else None
+    return "image" in announced if isinstance(announced, list) else bool(VISION_HINTS.search(model))
+
+
 NO_STREAM_OPTIONS = {"mistral", "zhipu", "moonshot"}
 CONTEXT_ERRORS = ("context length", "context_length", "context size", "maximum context", "too many tokens", "too long")
 QUOTA_ERRORS = ("spending cap", "insufficient_quota", "exceeded your current quota")
@@ -127,7 +136,7 @@ class OpenAICompatProvider:
                 kind = "embeddings" if "embed" in mid.lower() else "llm"
                 ctx = int(m.get("context_length") or m.get("context_window") or m.get("max_context_length")
                           or (m.get("meta") or {}).get("n_ctx") or 128_000)  # meta.n_ctx : llama.cpp
-                out.append(ModelInfo(id=mid, provider=self.name, kind=kind, vision=bool(VISION_HINTS.search(mid)),
+                out.append(ModelInfo(id=mid, provider=self.name, kind=kind, vision=_sees_images(m, mid),
                                      context=ctx))
             self.models = out
             return out
