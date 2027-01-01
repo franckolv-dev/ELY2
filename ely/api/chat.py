@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.datastructures import UploadFile as StarletteUpload
 from pydantic import BaseModel
 
-from .. import CODE_VERSION, auth, chrome
+from .. import CODE_VERSION, auth, chrome, trust
 from ..agent.runner import public_message, runner
 from ..browser import manager
 from ..config import settings
@@ -198,6 +198,11 @@ async def update_me(body: MeUpdate, request: Request, user=Depends(auth.current_
         tz = body.settings.get("timezone")
         if tz is not None and not (isinstance(tz, str) and known_tz(tz)):
             raise HTTPException(400, f"Fuseau horaire inconnu : {tz}")
+        if body.settings.get("autonomy", "balanced") not in trust.MODES:
+            raise HTTPException(400, "Degré d'autonomie inconnu.")
+        always = body.settings.get("always")
+        if always is not None and not (isinstance(always, list) and set(map(str, always)) <= set(user["settings"].get("always") or [])):
+            raise HTTPException(400, "Une autorisation permanente se donne depuis une question d'Ely ; ici, elle se retire seulement.")
         auth.update_user_settings(user["id"], **body.settings)
     return auth.get_user(user["id"])
 

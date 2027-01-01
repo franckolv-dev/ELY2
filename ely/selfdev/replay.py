@@ -309,7 +309,7 @@ async def _replay(path: str, out) -> None:
             await asyncio.sleep(0.1)
             if st.status == "waiting_user" and st.ask and st.ask["tool_call_id"] not in answered:
                 answered.add(st.ask["tool_call_id"])
-                await runner.submit(user, cid, "Autoriser" if st.ask.get("options") == ["Autoriser", "Refuser"]
+                await runner.submit(user, cid, "Autoriser" if (st.ask.get("options") or [""])[0] == "Autoriser"
                                     else "Fais au mieux avec ce que tu as.")
     row = db.one("SELECT status, state FROM runs WHERE id = ?", (run_id,))
     said = [json.loads(r["data"]) for r in db.all("SELECT data FROM messages WHERE run_id = ? AND role = 'assistant' ORDER BY id", (run_id,))]
