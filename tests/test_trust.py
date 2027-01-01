@@ -284,6 +284,7 @@ DESCRIPTIONS = [
     ("email_manage", {"ids": ["1", "2"], "action": "trash"}, "mettre 2 e-mail(s) à la corbeille"),
     ("email_manage", {"ids": ["1"], "action": "label", "label": "Factures"}, "classer 1 e-mail(s) sous « Factures »"),
     ("social_post", {"platform": "linkedin", "text": "Bonjour à tous"}, "publier sur linkedin : « Bonjour à tous »"),
+    ("social_post", {"platform": "tiktok", "text": "Bonjour", "prepare": True}, None),
     ("calendar_add", {"title": "Dentiste", "start": "2026-12-01T10:00"}, "ajouter à l'agenda « Dentiste » le 2026-12-01T10:00"),
     ("contacts_save", {"name": "Jean Dupont"}, "enregistrer le contact Jean Dupont"),
     ("schedule", {"action": "list"}, None),
