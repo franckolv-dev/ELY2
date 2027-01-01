@@ -220,8 +220,11 @@ def list_conversations(q: str = "", user=Depends(auth.current_user)):
                       "(title LIKE ? OR id IN (" + ",".join(str(i) for i in ids or [0]) + ")) ORDER BY updated_at DESC",
                       (user["id"], f"%{q}%"))
     else:
-        rows = db.all("SELECT id, title, channel, pinned, model, updated_at FROM conversations WHERE user_id = ? "
-                      "ORDER BY pinned DESC, updated_at DESC LIMIT 300", (user["id"],))
+        # une limite pour chaque liste : des routines fréquentes ne chassent pas les anciennes conversations
+        rows = [r for op in ("!=", "=") for r in
+                db.all("SELECT id, title, channel, pinned, model, updated_at FROM conversations WHERE user_id = ? "
+                       f"AND channel {op} 'schedule' ORDER BY pinned DESC, updated_at DESC LIMIT 300", (user["id"],))]
+        rows.sort(key=lambda r: (r["pinned"], r["updated_at"]), reverse=True)
     for r in rows:
         st = runner.states.get(r["id"])
         r["status"] = st.status if st else "idle"

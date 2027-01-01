@@ -98,10 +98,26 @@ ELEMENT_INFO_JS = """e => {
   const own = clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title'));
   // case sans nom (Gmail) : le texte de sa ligne dit ce qu'elle sélectionne
   const row = own && own !== 'on' ? null : (e.labels && e.labels[0]) || e.closest('tr, li, [role=row], [role=option], label');
-  return {tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || (e.type === 'checkbox' ? 'checkbox' : ''), editable,
+  // fenêtre qui contient l'élément : « OK » ne dit rien, « OK » dans « Bienvenue » ou dans « Supprimer ce dossier ? » si
+  const box = e.closest('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]');
+  const secret = e.type === 'password' || /password|one-time-code/.test(e.autocomplete || '');
+  return {around: box && box !== e ? clean(box.getAttribute('aria-label') || '').slice(0, 80) + ' ' + clean(box.innerText).slice(0, 240) : '',
+          secret, name: clean(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || e.name).slice(0, 80),
+          tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || (e.type === 'checkbox' ? 'checkbox' : ''), editable,
           label: (row ? clean(row.innerText) || own : own).slice(0, 80),
           href: e.tagName === 'A' ? e.href : '',
           form_action: submit ? e.form.action : '', form_method: submit ? (e.form.method || 'get').toUpperCase() : ''};
+}"""
+# champ où l'on appuie sur Entrée, jusque dans un cadre ou un composant du même site
+ACTIVE_JS = """() => {
+  let e = document.activeElement;
+  for (let n = 0; n < 5 && e; n++) {
+    let inner = null;
+    try { inner = (e.shadowRoot && e.shadowRoot.activeElement) || (e.contentDocument && e.contentDocument.activeElement); } catch { }
+    if (!inner) break;
+    e = inner;
+  }
+  return e && e !== document.body ? e : null;
 }"""
 SUBMIT_KEYS = {"", "enter", "return", "numpadenter"}
 # Touches qui ne font que se déplacer dans la page : toutes les autres sont contrôlées (Espace active un bouton,
@@ -127,6 +143,9 @@ async def _check_browser(ctx: ToolContext, args: dict) -> str | None:
             if action in ("click", "type") and ref is not None:
                 info = await page.evaluate(f"(n) => {{ const e = ({FIND_JS})(n); return e ? ({ELEMENT_INFO_JS})(e) : null; }}",
                                            str(ref))
+            elif action == "press":
+                info = await page.evaluate(f"() => {{ const e = ({ACTIVE_JS})(); return e ? {{...({ELEMENT_INFO_JS})(e), value: "
+                                           "(e.value || '').slice(0, 120)} : null; }")
     except Exception:  # page illisible : l'appel reste contrôlé
         pass
     if action == "type" and not args.get("submit"):
@@ -142,14 +161,27 @@ async def _check_browser(ctx: ToolContext, args: dict) -> str | None:
             out += f", lien vers {info['href']}"
         if info.get("form_action"):
             out += f", formulaire {info['form_method']} vers {info['form_action']}"
-        return out
+        return out + _window(info)
     if action == "upload":
         return f"envoyer le fichier {Path(args.get('text') or '').name} à {site}"
     if action == "eval":
         return f"exécuter du JavaScript sur {site}"
     if action == "press" and key not in SUBMIT_KEYS:
         return f"appuyer sur la touche {args.get('key')} sur {site}"
-    return f"envoyer le formulaire de {site}"
+    if not info:
+        return f"envoyer le formulaire de {site}"
+    text = str(args.get("text") if action == "type" else info.get("value") or "")
+    shown = "••••" if info.get("secret") else re.sub(r"[«»\"]", "", " ".join(text.split()))[:120]
+    return f"valider « {shown} » dans le champ « {_plain(info.get('name'))} » sur {site}{_window(info)}"
+
+
+def _plain(text: str | None) -> str:
+    return re.sub(r"[«»\"]", "", text or "").strip()
+
+
+def _window(info: dict) -> str:
+    around = _plain(info.get("around"))
+    return f", dans la fenêtre « {around} »" if around else ""
 
 
 @tool(

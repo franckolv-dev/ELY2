@@ -410,6 +410,41 @@ async def test_the_progress_of_a_local_model_is_shown_and_cleared(ely_url, user,
         await browser.close()
 
 
+async def test_scheduled_tasks_are_listed_apart_from_conversations(ely_url, user):
+    """Les exécutions de routines noyaient les conversations : chacune a sa liste, les épinglées restent visibles."""
+    from playwright.async_api import async_playwright
+
+    from ely.agent.runner import runner
+    from ely.db import db
+
+    def conv(title, **kw):
+        return db.insert("conversations", user_id=user["id"], title=title, created_at=1, updated_at=1, **kw)
+
+    conv("Roman")
+    conv("Routine épinglée", channel="schedule", pinned=1)
+    task = conv("Veille du soir", channel="schedule")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR")
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.wait_for_selector(".conv")
+        titles = page.locator(".conv .t")
+        assert await titles.all_inner_texts() == ["Routine épinglée", "Roman"]
+        # une tâche masquée qui attend une réponse reste signalée
+        runner.publish(user["id"], {"type": "ask_user", "conversation_id": task, "run_id": 1, "question": "Continuer ?"})
+        await until(page, "!!document.querySelector('.conv-group .conv-dot.wait')")
+        await page.select_option(".conv-view", "tasks")
+        assert await titles.all_inner_texts() == ["Routine épinglée", "Veille du soir"]
+        # liste vide : le choix reste accessible pour revenir aux conversations
+        await page.fill(".search input", "Roman")
+        await until(page, "!!document.querySelector('.side-empty')")
+        await page.select_option(".conv-view", "chats")
+        assert await titles.all_inner_texts() == ["Roman"]
+        await browser.close()
+
+
 async def test_a_prepared_post_is_shared_from_the_phone_with_its_video(ely_url, user):
     """Instagram, TikTok : Ely prépare sans publier ; « Partager » passe la vidéo et le texte à l'application du
     téléphone. Fichier refusé par le téléphone : il est téléchargé."""

@@ -358,3 +358,16 @@ async def test_a_long_conversation_is_loaded_page_by_page(client, user):
     assert [m.get("content") for m in seen if m["role"] == "user"] == [f"message {i}" for i in range(1, 450)]
     call = next(i for i, m in enumerate(seen) if m.get("tool_calls"))
     assert seen[call + 1]["content"] == "Soleil"
+
+
+async def test_frequent_routines_do_not_push_old_conversations_out_of_the_list(client, user):
+    from ely.db import db
+
+    old = db.insert("conversations", user_id=user["id"], title="Ancienne", created_at=1, updated_at=1)
+    for i in range(301):
+        db.insert("conversations", user_id=user["id"], title=f"Routine {i}", channel="schedule", created_at=10 + i, updated_at=10 + i)
+    h = await login(client, user["email"], "motdepasse")
+    convs = (await client.get("/api/conversations", headers=h)).json()
+    assert old in [c["id"] for c in convs]
+    assert sum(c["channel"] == "schedule" for c in convs) == 300
+    assert convs[0]["title"] == "Routine 300"  # toujours de la plus récente à la plus ancienne

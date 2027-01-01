@@ -12,6 +12,12 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Interface et modèles
+- **Conversations et tâches planifiées ont chacune leur liste** : un menu à droite de « Récents » passe de l'une à l'autre. Un
+  point signale qu'un élément de la liste masquée attend votre réponse.
+- **Les images sont transmises aux modèles qui les acceptent, quel que soit leur nom** : Ely suit ce qu'annonce le serveur
+  (llama.cpp, OpenRouter).
+
 ### Partager depuis le téléphone
 - **Publication prête à partager.** Pour Instagram ou TikTok, Ely affiche l'image ou la vidéo, le texte et un bouton
   **Partager** qui ouvre l'application du téléphone, où vous êtes déjà connecté. Ely ne publie rien elle-même.
@@ -43,6 +49,14 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 - **Une revue par semaine** (dimanche par défaut) rejoue ce banc et peut proposer deux corrections de code au plus, seulement
   pour une cause relevée dans trois tâches sur deux jours : le serveur le vérifie. « Rien à changer » est un bon résultat.
   L'effet de chaque correction sur la cause visée est ensuite mesuré.
+
+### Autorisation des actions
+- **Plus de question pour un geste sans conséquence** : fermer un message d'accueil, ouvrir un menu, chercher, afficher. Le
+  juge voit désormais le texte de la fenêtre où se trouve le bouton, et le champ qu'Ely valide. Un bouton qui engage
+  (supprimer, envoyer, partager, payer, accepter…) exige toujours vos mots ou votre accord ; le serveur le vérifie.
+- **Une routine demandée n'est plus bloquée faute de preuve.** Le juge exigeait la preuve des vérifications préalables d'Ely,
+  qu'il ne peut pas voir : mettre 15 publicités à la corbeille attendait une réponse. Il juge si l'action est demandée ;
+  ce qui ne se rattrape pas (envoi, paiement, suppression définitive) reste soumis aux conditions posées.
 
 ### Routines
 - **Le modèle local commence les routines** au lieu de les confier d'office au modèle d'escalade. Celui-ci prend le relais
