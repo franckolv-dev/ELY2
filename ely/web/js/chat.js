@@ -228,6 +228,7 @@ export function Thread({ messages, live, onSend, onImage, onCancel }) {
         <span class="tag" style="align-self:flex-start">${t("thread.question")}</span>
         <div class="q">${live.ask.question}</div>
         ${live.ask.options?.length ? html`<div class="chips">${live.ask.options.map((o) => html`<button class="chip" onClick=${() => onSend(o)}>${o}</button>`)}</div>` : null}
+        ${live.ask.options?.includes("Toujours autoriser") ? html`<div class="foot">${t("thread.alwaysFoot")}</div>` : null}
         <div class="foot">${t("thread.askFoot")}</div>
       </div>` : null,
     running && !live.ask && !live.partial ? html`<div class="working" key="wk">

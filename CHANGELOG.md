@@ -12,6 +12,15 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Moins de demandes d'autorisation
+- **Une tâche reprise le lendemain garde votre demande.** Passé 24 heures, Ely l'oubliait et demandait pour chaque geste.
+- **Lire une page ne demande plus rien**, même par un script : Ely ne demande que si le script envoie, modifie ou valide.
+- **« Toujours autoriser »** : le geste est mémorisé pour ce site, dans toutes vos conversations. Liste et retrait dans
+  Réglages, Profil.
+- **Autonomie d'Ely, au choix de chaque compte** : tout confirmer, le nécessaire (par défaut) ou totale (aucune question,
+  même pour envoyer, payer ou supprimer).
+- La question dit en clair ce que fait le geste.
+
 ### Interface et modèles
 - **Conversations et tâches planifiées ont chacune leur liste** : un menu à droite de « Récents » passe de l'une à l'autre. Un
   point signale qu'un élément de la liste masquée attend votre réponse.

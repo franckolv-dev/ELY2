@@ -517,3 +517,32 @@ async def test_a_video_shared_from_the_phone_is_attached_to_a_new_message(ely_ur
         assert [f.read_bytes() for f in received] == [b"video"]
         assert db.val("SELECT count(*) FROM conversations WHERE user_id = ?", (user["id"],)) == 0
         await browser.close()
+
+
+async def test_autonomy_and_permanent_permissions_are_set_in_the_settings(ely_url, user):
+    from playwright.async_api import async_playwright
+
+    drive = "exécuter du JavaScript sur drive.google.com"
+    auth.update_user_settings(user["id"], always=[drive], autonomy="balanced")
+    saved = lambda: auth.get_user(user["id"])["settings"]  # noqa: E731
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ["ELY_BROWSER_EXECUTABLE"])
+        ctx = await browser.new_context(locale="fr-FR")
+        await ctx.add_cookies([{"name": "ely_token", "value": auth.create_session(user["id"]), "url": ely_url}])
+        page = await ctx.new_page()
+        await page.goto(ely_url)
+        await page.click(".settings-btn")
+        await page.click("button:has-text('Totale')")
+        await until(page, "document.body.innerText.includes('Ely ne demande jamais')")
+        assert saved()["autonomy"] == "full"
+        if os.environ.get("ELY_CAPTURE"):
+            await page.locator("text=Autonomie d'Ely").scroll_into_view_if_needed()
+            await page.screenshot(path=os.environ["ELY_CAPTURE"])
+        await page.click("button[title='Redemander désormais']")
+        await until(page, "!document.body.innerText.includes('drive.google.com')")
+        assert saved()["always"] == []
+        # une autorisation permanente ne s'ajoute pas par les réglages, seulement en répondant à une question
+        for bad in ({"always": [drive]}, {"autonomy": "inconnu"}):
+            assert (await page.request.patch(f"{ely_url}/api/me", data={"settings": bad})).status == 400
+        await browser.close()
+    auth.update_user_settings(user["id"], autonomy="balanced")

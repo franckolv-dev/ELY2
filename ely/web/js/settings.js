@@ -75,6 +75,14 @@ function Profile({ me, onMe, pwa, prefs }) {
       <${Seg} value=${me.settings.address === "tu" ? "tu" : "vous"} options=${[["vous", t("profil.vous")], ["tu", t("profil.tu")]]}
         onChange=${async (v) => { onMe(await patch("/api/me", { settings: { address: v } })); toast(t("common.saved")); }} />
     <//>
+    <${Row} title=${t("profil.autonomy")} hint=${t("profil.autonomyHint")}>
+      <${Seg} value=${me.settings.autonomy || "balanced"} options=${["confirm", "balanced", "full"].map((v) => [v, t("profil.autonomy." + v)])}
+        onChange=${async (v) => { onMe(await patch("/api/me", { settings: { autonomy: v } })); toast(t("common.saved")); }} />
+      <div class="meta-text">${t("profil.autonomyAbout." + (me.settings.autonomy || "balanced"))}</div>
+      ${me.settings.always?.length ? html`<div class="meta-text">${t("profil.always")}</div>
+        ${me.settings.always.map((a) => html`<div class="row" key=${a}><span style="flex:1;min-width:0;overflow-wrap:anywhere">${a[0].toUpperCase() + a.slice(1)}</span>
+          <${TrashBtn} title=${t("profil.alwaysRemove")} onClick=${async () => onMe(await patch("/api/me", { settings: { always: me.settings.always.filter((x) => x !== a) } }))} /></div>`)}` : null}
+    <//>
     <${Row} title=${t("profil.voice")} hint=${t("profil.voiceHint")}>
       <label class="toggle"><${Switch} checked=${readAloud} onChange=${(v) => { setReadAloud(v); localStorage.setItem("ely-read", v ? "1" : "0"); }} />
         ${t("profil.readAloud")}</label>

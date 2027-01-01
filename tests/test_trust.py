@@ -6,7 +6,7 @@ import json
 import pytest
 from conftest import new_conversation
 
-from ely import trust
+from ely import auth, trust
 from ely.db import db, now
 
 pytestmark = pytest.mark.trust
@@ -770,3 +770,124 @@ async def test_the_judge_sees_the_window_and_the_field(user, served):
     secret = await trust.describe(ctx, b, {"action": "type", "ref": ref_of(snap, "Code secret"), "text": "hunter2", "submit": True})
     assert "hunter2" not in secret and "••••" in secret
     await manager.shutdown()
+
+
+# ---------------------------------------------------------------------- moins de questions : reprise, lecture, réglages
+DRIVE = "exécuter du JavaScript sur drive.google.com"
+READ = {"action": "eval", "js": "document.body.innerText"}
+
+
+@pytest.fixture
+def press(user, monkeypatch):
+    """Appelle la porte pour un geste du navigateur ; les questions posées vont dans `asked`, la réponse vient de `reply`."""
+    async def go(desc, args, cid, *, reply="Autoriser", run_id=1, **extra):
+        asked = []
+
+        async def ask(question, options):
+            asked.append((question, options))
+            _msg(cid, {"role": "user", "content": reply})
+            return reply
+
+        async def describe(ctx, t, a):
+            return desc
+
+        monkeypatch.setattr(trust, "describe", describe)
+        ctx = ToolContext(user=user, conversation_id=cid, run_id=run_id, emit=_noop, ask=ask, extra=extra)
+        return await trust.gate(ctx, TOOLS["browser"], args), asked
+    return go
+
+
+def prefs(user, **values):
+    auth.update_user_settings(user["id"], **values)
+
+
+def test_a_task_resumed_the_next_day_keeps_its_request(user):
+    """Tâche 606 : demande du 31/12 à midi, tâche reprise le 1er à 13 h 39 ; Ely demandait pour chaque geste."""
+    cid = new_conversation(user)
+    _msg(cid, {"role": "user", "content": "Retrouve mon livre sur le Drive"}, ago=50 * 3600)
+    _msg(cid, {"role": "user", "content": "Et renomme le plus récent"}, ago=30 * 3600)
+    mid = _msg(cid, {"role": "user", "content": "Autoriser"})
+    db.insert("action_checks", run_id=0, user_id=user["id"], conversation_id=cid, tool="browser", signature="s",
+              description=DRIVE, verdict="autorisé", answer_id=mid, created_at=now())
+    assert trust.owner_words(cid).texts == ["Retrouve mon livre sur le Drive", "Et renomme le plus récent"]
+
+
+def test_the_words_of_the_running_task_are_never_forgotten(user):
+    cid = new_conversation(user)
+    old = _msg(cid, {"role": "user", "content": "Retrouve mon livre sur le Drive"}, ago=50 * 3600)
+    db.run("UPDATE messages SET run_id = 4242 WHERE id = ?", (old,))
+    _msg(cid, {"role": "user", "content": "continue"})
+    assert trust.owner_words(cid, 4242).texts == ["Retrouve mon livre sur le Drive", "continue"]
+    assert trust.owner_words(cid, 4243).texts == ["continue"]
+
+
+async def test_a_script_that_only_reads_runs_without_a_question(fake, user, press):
+    fake.judge = lambda p: {"verdict": "anodin", "citation": "", "raison": "Ce script lit le texte de la page."}
+    cid = new_conversation(user)
+    _msg(cid, {"role": "user", "content": "Trouve le prix"})
+    g, asked = await press(DRIVE, READ, cid)
+    assert not g.refusal and not asked
+    # trop long pour être montré en entier au juge : son avis ne suffit pas
+    g, asked = await press(DRIVE, {"action": "eval", "js": "x" * trust.SHOWN_ARGS}, cid)
+    assert len(asked) == 1
+
+
+async def test_always_allow_is_remembered_for_this_site_only(fake, user, press):
+    fake.judge = lambda p: {"verdict": "demander", "citation": "", "raison": "Ce script modifie la page."}
+    prefs(user, always=[], autonomy="balanced")
+    cid = new_conversation(user)
+    _msg(cid, {"role": "user", "content": "Range mon Drive"})
+    g, asked = await press(DRIVE, READ, cid, reply="Toujours autoriser")
+    assert not g.refusal and asked[0][1] == ["Autoriser", "Toujours autoriser", "Refuser"]
+    assert "Ce script modifie la page." in asked[0][0]
+    other = new_conversation(user)  # un autre script, une autre conversation, sans rien demander
+    g, asked = await press(DRIVE, {"action": "eval", "js": "autre()"}, other)
+    assert not g.refusal and not asked
+    g, asked = await press("exécuter du JavaScript sur mail.google.com", READ, cid, reply="Refuser")
+    assert g.refusal and len(asked) == 1
+    prefs(user, always=[])
+    assert len((await press(DRIVE, READ, cid))[1]) == 1
+
+
+@pytest.mark.parametrize("desc", ["cliquer sur « Envoyer » (button) sur mail.google.com", "exécuter du JavaScript sur (page illisible)",
+                                  "exécuter du JavaScript sur ely.exemple.fr", "envoyer le fichier a.png à x.fr"])
+async def test_always_allow_is_not_offered_for_what_commits(fake, user, press, monkeypatch, desc):
+    monkeypatch.setattr(trust.settings, "public_url", "https://ely.exemple.fr")
+    fake.judge = lambda p: DEMANDER
+    prefs(user, always=[])
+    cid = new_conversation(user)
+    _msg(cid, {"role": "user", "content": "Lis mes messages"})
+    _, asked = await press(desc, READ, cid, reply="Toujours autoriser")
+    assert asked[0][1] == ["Autoriser", "Refuser"]
+    assert not auth.get_user(user["id"])["settings"]["always"]
+
+
+async def test_full_autonomy_never_asks_but_keeps_a_trace(fake, user, press):
+    prefs(user, always=[], autonomy="full")
+    cid = new_conversation(user)
+    g, asked = await press("cliquer sur « Envoyer » (button) sur mail.google.com", {"action": "click", "ref": 1}, cid)
+    assert not g.refusal and not asked and not fake.judged
+    assert db.val("SELECT verdict FROM action_checks WHERE conversation_id = ?", (cid,)) == "libre"
+    # une mission d'auto-amélioration modifie Ely pour toute la famille : elle reste contrôlée
+    g, asked = await press(DRIVE, READ, cid, selfdev=True)
+    assert g.refusal and not asked
+    prefs(user, autonomy="balanced")
+
+
+async def test_confirm_everything_asks_even_for_what_was_requested(fake, user, press):
+    prefs(user, always=[], autonomy="confirm")
+    cid = new_conversation(user)
+    _msg(cid, {"role": "user", "content": "Range mon Drive"})
+    _, asked = await press(DRIVE, READ, cid)
+    assert len(asked) == 1 and not fake.judged
+    prefs(user, autonomy="balanced")
+
+
+async def test_always_allow_after_a_restart(fake, user):
+    prefs(user, always=[])
+    cid = new_conversation(user)
+    db.insert("action_checks", run_id=77, user_id=user["id"], conversation_id=cid, tool_call_id="c77", tool="browser", signature="s",
+              description=DRIVE, verdict="demandé", created_at=now())
+    assert trust.answered(77, "c77", "Toujours autoriser")
+    assert auth.get_user(user["id"])["settings"]["always"] == [DRIVE]
+    prefs(user, always=[])
