@@ -12,6 +12,12 @@ leur historique est dans [son journal](https://github.com/franckolv-dev/ElyAgent
 
 ## Non publié
 
+### Interface et modèles
+- **Conversations et tâches planifiées ont chacune leur liste** : un menu à droite de « Récents » passe de l'une à l'autre. Un
+  point signale qu'un élément de la liste masquée attend votre réponse.
+- **Les images sont transmises aux modèles qui les acceptent, quel que soit leur nom** : Ely suit ce qu'annonce le serveur
+  (llama.cpp, OpenRouter).
+
 ### Un contrôleur qui voit et qui vérifie
 - **Il voit enfin le résultat des scripts.** La ligne d'autorisation, qui recopie la demande, occupait tout l'extrait montré
   au contrôleur : il validait sans avoir lu un seul résultat. Elle est retirée, et chaque extrait montre le début et la fin.

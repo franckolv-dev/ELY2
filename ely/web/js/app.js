@@ -91,12 +91,15 @@ function Sidebar({ me, version, convs, cur, live, open, onPick, onNew, onSetting
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(null);
   const [userMenu, setUserMenu] = useState(false);
+  const [view, setView] = useState("chats");  // liste « Récents » : conversations ou tâches planifiées
   const timer = useRef();
-  const groups = useMemo(() => {
-    const pinned = convs.filter((c) => c.pinned);
+  const [pinned, recent, hidden] = useMemo(() => {
     const rest = convs.filter((c) => !c.pinned);
-    return [[t("side.pinned"), pinned], [t("side.recent"), rest]].filter(([, list]) => list.length);
-  }, [convs, getLang()]);
+    const shown = (c) => (c.channel === "schedule") === (view === "tasks");
+    return [convs.filter((c) => c.pinned), rest.filter(shown), rest.filter((c) => !shown(c))];
+  }, [convs, view]);
+  const groups = [...(pinned.length ? [["pinned", pinned]] : []), ["recent", recent]];
+  const hiddenWaiting = hidden.some((c) => (live[c.id]?.status || c.status) === "waiting_user");
   useEffect(() => {
     if (menu === null && !userMenu) return;
     const close = () => { setMenu(null); setUserMenu(false); };
@@ -119,7 +122,10 @@ function Sidebar({ me, version, convs, cur, live, open, onPick, onNew, onSetting
       onInput=${(e) => { setQ(e.target.value); clearTimeout(timer.current); timer.current = setTimeout(() => onSearch(e.target.value), 250); }} />
       <span class="kbd">${KBD_SEARCH}</span></label>
     <div class="conv-list">
-      ${groups.map(([label, list]) => html`<div class="conv-group">${label}</div>
+      ${groups.map(([name, list]) => html`<div class="conv-group"><span>${t("side." + name)}</span>
+          ${name === "recent" ? html`${hiddenWaiting ? html`<span class="conv-dot wait" title=${t("side.hiddenWaiting")}></span>` : null}
+            <select class="conv-view" aria-label=${t("side.view")} value=${view} onChange=${(e) => setView(e.target.value)}>
+              <option value="chats">${t("side.viewChats")}</option><option value="tasks">${t("side.viewTasks")}</option></select>` : null}</div>
         ${list.map((c) => {
           const st = live[c.id]?.status || c.status;
           const dot = st === "running" ? "conv-dot run" : st === "waiting_user" ? "conv-dot wait" : "";
@@ -140,7 +146,7 @@ function Sidebar({ me, version, convs, cur, live, open, onPick, onNew, onSetting
             </div>` : null}
           </div>`;
         })}`)}
-      ${!convs.length ? html`<div class="side-empty">${q ? t("side.noResult") : t("side.empty")}</div>` : null}
+      ${!recent.length ? html`<div class="side-empty">${q ? t("side.noResult") : t(view === "tasks" ? "side.emptyTasks" : "side.empty")}</div>` : null}
     </div>
     <div class="side-bottom">
       <button class="settings-btn" onClick=${() => onSettings("profil")}><${Icon} name="gear" size=${20} />${t("side.settings")}</button>
