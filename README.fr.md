@@ -52,6 +52,7 @@ Tout le détail dans le [journal des versions](CHANGELOG.md).
 |---|---|
 | « Prends-moi un RDV chez un généraliste jeudi en fin de journée » | ouvre Doctolib dans son navigateur (avec votre session), choisit le créneau, réserve, ajoute le RDV à votre agenda avec l'adresse |
 | « Publie sur LinkedIn un post sur notre nouveau catalogue, avec une image » | rédige le post, génère l'image, publie (API ou navigateur), vérifie que c'est en ligne |
+| « Ajoute « Une journée à la plage » au début de cette vidéo, coupe les 3 dernières secondes » | monte la vidéo (textes, coupes, effets, musique ; nécessite `ffmpeg`), contrôle le résultat, prépare le partage vers TikTok ou Instagram |
 | « Réponds à Paul que c'est d'accord pour mardi » | retrouve le mail de Paul, rédige, envoie depuis votre boîte |
 | « Ajoute Marie Leroy, 06 12 34 56 78, c'est ma kiné » | crée le contact, et retient qui est Marie |
 | « Chaque lundi à 8 h, fais-moi un point sur mes rendez-vous de la semaine » | planifie la tâche et vous envoie le résultat en notification |
